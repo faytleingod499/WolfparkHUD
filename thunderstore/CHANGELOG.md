@@ -1,3 +1,7 @@
+## 1.20.1
+- **Recent changes: type the time.** The five time buttons are replaced by a small box: type 5m, 2h, 1d (minutes, hours, days) or
+  "all" (everything the server remembers, 48 hours) and press Enter or Show. It starts at 1h; anything that is not a time is put back.
+
 ## 1.20.0
 - **Chalk menu: your saves fold away.** The "My saves (n of max)" line is now a button: click it to hide or show the list,
   so a long list no longer pushes the rest of the menu off the screen. It remembers if it was folded.

@@ -208,7 +208,6 @@ var chalk_clear_button
 const CHANGES_WIDTH = 380
 const CHANGES_MAX_HEIGHT = 220
 # [what is sent to the server, how the roll back line says it, the button text]
-const CHANGE_WINDOWS = [["15m", "15 minutes", "15m"], ["1h", "hour", "1h"], ["6h", "6 hours", "6h"], ["1d", "24 hours", "24h"], ["all", "48 hours", "48h"]]
 var chalk_saves_open = true # the list of your own saves, folded away with its header button
 var chalk_saves_button
 var chalk_changes_open = false
@@ -220,7 +219,7 @@ var chalk_changes_pick = "" # the player picked to roll back
 var chalk_rb_canvas = -1 # -1 = all canvases
 var chalk_changes_button
 var chalk_changes_box
-var chalk_changes_window_buttons = []
+var chalk_changes_window_field = null
 var chalk_changes_note
 var chalk_changes_scroll
 var chalk_changes_rows
@@ -1942,18 +1941,20 @@ func _build_chalk_changes():
 	time_label.text = "Last"
 	time_label.add_color_override("font_color", Color(0.75, 0.95, 1.0))
 	time_row.add_child(time_label)
-	chalk_changes_window_buttons = []
-	for w in CHANGE_WINDOWS:
-		var b = Button.new()
-		b.text = w[2]
-		b.toggle_mode = true
-		b.focus_mode = Control.FOCUS_NONE
-		b.rect_min_size = Vector2(40, 0)
-		b.connect("pressed", self, "_on_chalk_changes_window", [w[0]])
-		_glass_button(b)
-		time_row.add_child(b)
-		chalk_changes_window_buttons.append(b)
-	_add_tooltip(chalk_changes_window_buttons[chalk_changes_window_buttons.size() - 1], "48 hours", "Everything the server remembers (sent as \"all\")")
+	chalk_changes_window_field = LineEdit.new()
+	chalk_changes_window_field.text = chalk_changes_window
+	chalk_changes_window_field.max_length = 8
+	chalk_changes_window_field.placeholder_text = "5m, 2h, 1d, all"
+	chalk_changes_window_field.rect_min_size = Vector2(110, 0)
+	chalk_changes_window_field.connect("text_entered", self, "_on_chalk_changes_time_entered")
+	time_row.add_child(chalk_changes_window_field)
+	var time_go = Button.new()
+	time_go.text = "Show"
+	time_go.focus_mode = Control.FOCUS_NONE
+	time_go.connect("pressed", self, "_on_chalk_changes_time_entered", [""])
+	_glass_button(time_go)
+	time_row.add_child(time_go)
+	_add_tooltip(time_go, "Show", "Minutes (5m), hours (2h) or days (1d); \"all\" is everything the server remembers (48 hours)")
 
 	chalk_changes_note = Label.new()
 	chalk_changes_note.add_color_override("font_color", Color(1, 1, 1, 0.55))
@@ -2068,6 +2069,30 @@ func _close_chalk_changes():
 		_say("!chalkchanges off")
 
 
+# "5m", "2h", "1d" or "all"; anything else is put back to the last good value
+func _clean_time(text):
+	var t = text.strip_edges().to_lower()
+	if t == "all":
+		return t
+	if t.length() < 2:
+		return ""
+	var unit = t.substr(t.length() - 1, 1)
+	var number = t.substr(0, t.length() - 1)
+	if not (unit in ["m", "h", "d"]) or not number.is_valid_integer() or int(number) < 1 or number.length() > 6:
+		return ""
+	return str(int(number)) + unit
+
+
+func _on_chalk_changes_time_entered(_text):
+	var token = _clean_time(chalk_changes_window_field.text)
+	if token == "":
+		chalk_changes_window_field.text = chalk_changes_window
+		return
+	chalk_changes_window_field.text = token
+	chalk_changes_window_field.release_focus()
+	_on_chalk_changes_window(token)
+
+
 func _on_chalk_changes_window(token):
 	chalk_changes_window = token
 	chalk_armed.clear()
@@ -2114,10 +2139,11 @@ func _picked_change():
 
 
 func _window_name():
-	for w in CHANGE_WINDOWS:
-		if w[0] == chalk_changes_window:
-			return w[1]
-	return chalk_changes_window
+	if chalk_changes_window == "all":
+		return "48 hours"
+	var unit = {"m": "minute", "h": "hour", "d": "day"}[chalk_changes_window.substr(chalk_changes_window.length() - 1, 1)]
+	var n = int(chalk_changes_window)
+	return (unit if n == 1 else str(n) + " " + unit + "s")
 
 
 func _ago_text(minutes):
@@ -2213,9 +2239,6 @@ func _refresh_chalk_changes(now):
 		panel.rect_size = Vector2()
 	if not show:
 		return
-
-	for i in range(CHANGE_WINDOWS.size()):
-		chalk_changes_window_buttons[i].pressed = CHANGE_WINDOWS[i][0] == chalk_changes_window
 
 	var entry = _picked_change()
 	if entry != null and chalk_rb_canvas >= 0 and int(entry[3][chalk_rb_canvas]) == 0:

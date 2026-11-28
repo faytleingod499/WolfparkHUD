@@ -33,7 +33,7 @@ shows when `wp_chalk` is set.
 
 ### Recent changes and roll back (admins)
 The Chalk menu's **My saves (n of max)** line is a button that folds the list of your saves away (kept in
-`user://wolfparkhud.json` as `saves_open`). Admins also get **Recent changes**: a time row (15m, 1h, 6h, 24h, 48h), a scrolling list
+`user://wolfparkhud.json` as `saves_open`). Admins also get **Recent changes**: a time box (type 5m, 2h, 1d or all), a scrolling list
 of the players who changed the chalk in that time (changes, per canvas, how long ago; id 0 = the server itself) and the roll back
 controls: pick a player, a canvas (All or one the player touched), then **Check** or **Roll back** (second click). The mod asks
 for the list with the hidden `!chalkchanges <time>` (`!chalkchanges off` when it closes) and reads `wp_cx<SteamID>` =
