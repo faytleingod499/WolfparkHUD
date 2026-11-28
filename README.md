@@ -31,6 +31,15 @@ The ChalkSaves plugin publishes into the lobby data: `wp_chalk` = `saveAll,loadA
 the list open `wp_ca<SteamID>` = `id~name~count;...` and `wp_cb<SteamID>` = `id~name,name`. The Chalk button only
 shows when `wp_chalk` is set.
 
+### Recent changes and roll back (admins)
+The Chalk menu's **My saves (n of max)** line is a button that folds the list of your saves away (kept in
+`user://wolfparkhud.json` as `saves_open`). Admins also get **Recent changes**: a time row (15m, 1h, 6h, 24h, 48h), a scrolling list
+of the players who changed the chalk in that time (changes, per canvas, how long ago; id 0 = the server itself) and the roll back
+controls: pick a player, a canvas (All or one the player touched), then **Check** or **Roll back** (second click). The mod asks
+for the list with the hidden `!chalkchanges <time>` (`!chalkchanges off` when it closes) and reads `wp_cx<SteamID>` =
+`id~name~changes~c0,c1,c2,c3~minutes ago;...`; the buttons send `!chalkrollback <SteamID|server> <time> [canvas] [check]`
+(Chalk Observer plugin, see the server docs). While the list is open the Chalk menu is `CHANGES_WIDTH` (380) px wide.
+
 ## Help button
 A **?** button left of the heading (right of the admin shield for admins) opens the list of commands the player can use,
 in alphabetical order. Opening it sends `!help` hidden; the server's answer ("Commands:" and one `command - description`
@@ -39,8 +48,8 @@ shown as the list. Server messages that are not part of the answer, and every pl
 
 Clicking a command sends it to the server (hidden, like the other buttons). Commands that take more after them
 (`ARG_HINTS` in the script, or a description with "Usage:") open a box under their row with a hint; Enter or Send sends
-`!command <text>`, and a required box can't be sent empty. `CONFIRM_COMMANDS` (exit, shutdown, clearchalk, clearoutside,
-reloadplugins, ban, say) are red and need a second click. `help`, `chalkowners` and `chalkbrowse` are not listed.
+`!command <text>`, and a required box can't be sent empty. `CONFIRM_COMMANDS` (exit, shutdown, clearchalk, clearoutside, chalkrollback,
+reloadplugins, ban, say) are red and need a second click. `help`, `chalkowners`, `chalkbrowse` and `chalkchanges` are not listed.
 The list uses the game font at about 70% size, is 380 px wide and at most 260 px tall (less near the bottom of the
 screen), and scrolls. No server changes are needed.
 

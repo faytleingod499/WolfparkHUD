@@ -1,3 +1,13 @@
+## 1.20.0
+- **Chalk menu: your saves fold away.** The "My saves (n of max)" line is now a button: click it to hide or show the list,
+  so a long list no longer pushes the rest of the menu off the screen. It remembers if it was folded.
+- **Chalk menu: Recent changes (admins).** A new section shows who changed the chalk in the last 15 minutes, hour, 6, 24 or
+  48 hours: each player with how many changes, on which canvases and how long ago (the server itself is listed too, for
+  admin clears and loads). The menu gets wider while it is open and the list scrolls.
+- **Easy roll back (admins).** Pick a player in the list, a time, and a canvas (or All), then **Check** (tells you in chat what
+  it would do, changes nothing) or **Roll back** (second click to confirm). Chalk that somebody else drew over afterwards is kept.
+  Needs the server's Chalk Observer plugin with the chalk history (and the new Cove.exe/Cove.dll).
+
 ## 1.19.3
 - The folded wolf button is now 34x34, the same size as the folded button of the Plushie mod.
 

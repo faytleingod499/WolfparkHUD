@@ -122,14 +122,16 @@ const ARG_HINTS = {
 	"chalkaccept": ["new name (optional)", false],
 	"clearchalk": ["canvas 0-3, empty for all", false],
 	"clearoutside": ["canvas 0-3 (optional)", false],
+	"chalkhistory": ["time like 2h or all (optional)", false],
+	"chalkrollback": ["player, time (2h, all), canvas (optional)", true],
 	"reloadplugins": ["plugin id (optional)", false],
 	"joinmessage": ["new message (optional)", false],
 	"strikes": ["player (optional)", false],
 }
 # these change things for everyone, so they need a second click
-const CONFIRM_COMMANDS = ["exit", "shutdown", "clearchalk", "clearoutside", "reloadplugins", "ban", "say"]
+const CONFIRM_COMMANDS = ["exit", "shutdown", "clearchalk", "clearoutside", "chalkrollback", "reloadplugins", "ban", "say"]
 # not shown: !help is what fills the list, the other two are used by the Chalk menu
-const HIDDEN_COMMANDS = ["help", "chalkowners", "chalkbrowse", "catchcoins", "wphud", "banlist", "banreason"]
+const HIDDEN_COMMANDS = ["help", "chalkowners", "chalkbrowse", "chalkchanges", "catchcoins", "wphud", "banlist", "banreason"]
 var help_open = false
 var help_commands = [] # [command, description]
 var help_signature = ""
@@ -172,7 +174,6 @@ var chalk_save_button
 var chalk_save_row
 var chalk_offer_row
 var chalk_offer_label
-var chalk_count_label
 var chalk_list
 # admins: every player's saves ("wp_ca<SteamID>"), one player opened at a time ("wp_cb<SteamID>")
 var chalk_all_open = false
@@ -202,6 +203,32 @@ var color_slider
 var color_reset
 var color_rainbow
 var chalk_clear_button
+
+# the Chalk menu for admins: who changed the chalk lately (the server's chalk history) and a way to roll it back
+const CHANGES_WIDTH = 380
+const CHANGES_MAX_HEIGHT = 220
+# [what is sent to the server, how the roll back line says it, the button text]
+const CHANGE_WINDOWS = [["15m", "15 minutes", "15m"], ["1h", "hour", "1h"], ["6h", "6 hours", "6h"], ["1d", "24 hours", "24h"], ["all", "48 hours", "48h"]]
+var chalk_saves_open = true # the list of your own saves, folded away with its header button
+var chalk_saves_button
+var chalk_changes_open = false
+var chalk_changes_window = "1h"
+var chalk_changes = [] # [steam id, name, changes, [per canvas], minutes since the last one]; id 0 is the server
+var chalk_changes_signature = ""
+var chalk_changes_opened_at = 0
+var chalk_changes_pick = "" # the player picked to roll back
+var chalk_rb_canvas = -1 # -1 = all canvases
+var chalk_changes_button
+var chalk_changes_box
+var chalk_changes_window_buttons = []
+var chalk_changes_note
+var chalk_changes_scroll
+var chalk_changes_rows
+var chalk_rb_label
+var chalk_rb_all
+var chalk_rb_canvas_buttons = []
+var chalk_rb_check
+var chalk_rb_button
 var theme_applied = false
 var locked_hud = null
 var pending_unlock = false
@@ -1854,9 +1881,14 @@ func _build_chalk(column):
 	_glass_button(decline)
 	chalk_offer_row.add_child(decline)
 
-	chalk_count_label = Label.new()
-	chalk_count_label.add_color_override("font_color", Color(1, 1, 1, 0.55))
-	chalk_box.add_child(chalk_count_label)
+	# your saves fold away with this button, so a long list does not push the rest off the screen
+	chalk_saves_button = Button.new()
+	chalk_saves_button.focus_mode = Control.FOCUS_NONE
+	chalk_saves_button.align = Button.ALIGN_LEFT
+	chalk_saves_button.connect("pressed", self, "_on_chalk_saves_toggle")
+	_glass_button(chalk_saves_button)
+	chalk_box.add_child(chalk_saves_button)
+	_add_tooltip(chalk_saves_button, "My saves", "Show or hide the list of your saved canvases")
 
 	chalk_list = VBoxContainer.new()
 	chalk_list.add_constant_override("separation", 3)
@@ -1878,6 +1910,333 @@ func _build_chalk(column):
 	chalk_all_list.add_constant_override("separation", 3)
 	chalk_all_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chalk_box.add_child(chalk_all_list)
+
+	_build_chalk_changes()
+
+
+# admins: "Recent changes" lists who changed the chalk in the last 15 minutes to 48 hours (the server keeps that log, see
+# the Chalk Observer plugin). Pick a player, a time and a canvas (or all), then Check or Roll back. The HUD asks the server
+# for the list with the hidden !chalkchanges <time> (and !chalkchanges off when it closes) and reads it from "wp_cx<my id>":
+# id~name~changes~c0,c1,c2,c3~minutes ago;...   Rolling back sends the normal !chalkrollback, the server decides.
+func _build_chalk_changes():
+	chalk_changes_button = Button.new()
+	chalk_changes_button.visible = false
+	chalk_changes_button.focus_mode = Control.FOCUS_NONE
+	chalk_changes_button.align = Button.ALIGN_LEFT
+	chalk_changes_button.connect("pressed", self, "_on_chalk_changes_toggle")
+	_glass_button(chalk_changes_button)
+	chalk_box.add_child(chalk_changes_button)
+	_add_tooltip(chalk_changes_button, "Recent changes", "Who changed the chalk lately, and a way to put one player's chalk back")
+
+	chalk_changes_box = VBoxContainer.new()
+	chalk_changes_box.visible = false
+	chalk_changes_box.add_constant_override("separation", 4)
+	chalk_changes_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chalk_box.add_child(chalk_changes_box)
+
+	var time_row = HBoxContainer.new()
+	time_row.add_constant_override("separation", 4)
+	time_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chalk_changes_box.add_child(time_row)
+	var time_label = Label.new()
+	time_label.text = "Last"
+	time_label.add_color_override("font_color", Color(0.75, 0.95, 1.0))
+	time_row.add_child(time_label)
+	chalk_changes_window_buttons = []
+	for w in CHANGE_WINDOWS:
+		var b = Button.new()
+		b.text = w[2]
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.rect_min_size = Vector2(40, 0)
+		b.connect("pressed", self, "_on_chalk_changes_window", [w[0]])
+		_glass_button(b)
+		time_row.add_child(b)
+		chalk_changes_window_buttons.append(b)
+	_add_tooltip(chalk_changes_window_buttons[chalk_changes_window_buttons.size() - 1], "48 hours", "Everything the server remembers (sent as \"all\")")
+
+	chalk_changes_note = Label.new()
+	chalk_changes_note.add_color_override("font_color", Color(1, 1, 1, 0.55))
+	chalk_changes_box.add_child(chalk_changes_note)
+
+	# a fixed width, at most CHANGES_MAX_HEIGHT tall, the rest scrolls
+	chalk_changes_scroll = ScrollContainer.new()
+	chalk_changes_scroll.scroll_horizontal_enabled = false
+	chalk_changes_scroll.rect_min_size = Vector2(CHANGES_WIDTH, 0)
+	chalk_changes_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	chalk_changes_box.add_child(chalk_changes_scroll)
+	var bar = chalk_changes_scroll.get_v_scrollbar()
+	bar.add_stylebox_override("scroll", _glass(Color(0, 0, 0, 0.25), Color(0.55, 1.0, 1.0, 0.25), 4, 0))
+	bar.add_stylebox_override("scroll_focus", _glass(Color(0, 0, 0, 0.25), Color(0.55, 1.0, 1.0, 0.25), 4, 0))
+	bar.add_stylebox_override("grabber", _glass(Color(0.3, 1.0, 1.0, 0.35), Color(0.8, 1.0, 1.0, 0.6), 4, 0))
+	bar.add_stylebox_override("grabber_highlight", _glass(Color(0.3, 1.0, 1.0, 0.55), Color(0.8, 1.0, 1.0, 0.9), 4, 0))
+	bar.add_stylebox_override("grabber_pressed", _glass(Color(0.3, 1.0, 1.0, 0.7), Color(0.8, 1.0, 1.0, 1.0), 4, 0))
+	chalk_changes_rows = VBoxContainer.new()
+	chalk_changes_rows.add_constant_override("separation", 3)
+	chalk_changes_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chalk_changes_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chalk_changes_scroll.add_child(chalk_changes_rows)
+
+	# the roll back controls: what is picked, which canvas, Check and Roll back
+	chalk_rb_label = Label.new()
+	chalk_rb_label.clip_text = true
+	chalk_rb_label.rect_min_size = Vector2(CHANGES_WIDTH, 0)
+	chalk_rb_label.add_color_override("font_color", Color(1.0, 0.85, 0.4))
+	chalk_changes_box.add_child(chalk_rb_label)
+
+	var canvas_row = HBoxContainer.new()
+	canvas_row.add_constant_override("separation", 4)
+	canvas_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chalk_changes_box.add_child(canvas_row)
+	var canvas_label = Label.new()
+	canvas_label.text = "Canvas"
+	canvas_label.add_color_override("font_color", Color(0.75, 0.95, 1.0))
+	canvas_row.add_child(canvas_label)
+	chalk_rb_all = Button.new()
+	chalk_rb_all.text = "All"
+	chalk_rb_all.toggle_mode = true
+	chalk_rb_all.focus_mode = Control.FOCUS_NONE
+	chalk_rb_all.rect_min_size = Vector2(40, 0)
+	chalk_rb_all.connect("pressed", self, "_on_chalk_rb_canvas", [-1])
+	_glass_button(chalk_rb_all)
+	canvas_row.add_child(chalk_rb_all)
+	chalk_rb_canvas_buttons = []
+	for i in range(CHALK_CANVASES):
+		var b = Button.new()
+		b.text = str(i)
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.rect_min_size = Vector2(28, 0)
+		b.connect("pressed", self, "_on_chalk_rb_canvas", [i])
+		_glass_button(b)
+		canvas_row.add_child(b)
+		chalk_rb_canvas_buttons.append(b)
+	var spacer = Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas_row.add_child(spacer)
+	chalk_rb_check = Button.new()
+	chalk_rb_check.text = "Check"
+	chalk_rb_check.focus_mode = Control.FOCUS_NONE
+	chalk_rb_check.connect("pressed", self, "_on_chalk_rb_go", [true])
+	_glass_button(chalk_rb_check)
+	canvas_row.add_child(chalk_rb_check)
+	_add_tooltip(chalk_rb_check, "Check", "Tells you in chat how much would be put back. Changes nothing")
+	chalk_rb_button = Button.new()
+	chalk_rb_button.text = "Roll back"
+	chalk_rb_button.focus_mode = Control.FOCUS_NONE
+	chalk_rb_button.connect("pressed", self, "_on_chalk_rb_go", [false])
+	_glass_button(chalk_rb_button)
+	chalk_rb_button.add_stylebox_override("normal", _glass(Color(0.45, 0.08, 0.08, 0.45), Color(1.0, 0.5, 0.5, 0.55), 8, 0))
+	canvas_row.add_child(chalk_rb_button)
+	_add_tooltip(chalk_rb_button, "Roll back", "Puts back the chalk this player changed in this time. Chalk that somebody else drew over afterwards is kept. Click twice")
+
+
+func _on_chalk_saves_toggle():
+	chalk_saves_open = not chalk_saves_open
+	chalk_list.visible = chalk_saves_open
+	panel.rect_size = Vector2()
+	_save_config()
+
+
+func _on_chalk_changes_toggle():
+	if chalk_changes_open:
+		_close_chalk_changes()
+		return
+	chalk_changes_open = true
+	chalk_changes = []
+	chalk_changes_signature = ""
+	chalk_changes_opened_at = OS.get_ticks_msec()
+	chalk_armed.clear()
+	panel.rect_size = Vector2()
+	_say("!chalkchanges " + chalk_changes_window)
+	_rebuild_chalk_changes()
+
+
+func _close_chalk_changes():
+	var was_open = chalk_changes_open
+	chalk_changes_open = false
+	chalk_changes = []
+	chalk_changes_pick = ""
+	chalk_changes_signature = ""
+	for child in chalk_changes_rows.get_children():
+		chalk_changes_rows.remove_child(child)
+		child.queue_free()
+	chalk_armed.clear()
+	panel.rect_size = Vector2()
+	if was_open and is_admin:
+		_say("!chalkchanges off")
+
+
+func _on_chalk_changes_window(token):
+	chalk_changes_window = token
+	chalk_armed.clear()
+	chalk_changes = []
+	chalk_changes_signature = ""
+	chalk_changes_opened_at = OS.get_ticks_msec()
+	_say("!chalkchanges " + token)
+	_rebuild_chalk_changes()
+
+
+func _on_chalk_change_pick(id):
+	chalk_changes_pick = "" if chalk_changes_pick == id else id
+	chalk_armed.clear()
+	chalk_changes_signature = "" # redraw the highlight
+	_rebuild_chalk_changes()
+
+
+func _on_chalk_rb_canvas(canvas):
+	chalk_rb_canvas = canvas
+	chalk_armed.clear()
+
+
+# Check (only says in chat how much it would do) or Roll back (second click confirms)
+func _on_chalk_rb_go(check):
+	var entry = _picked_change()
+	if entry == null or OS.get_ticks_msec() < chalk_ready_at:
+		return
+	if not check and not _arm("rollback:" + entry[0] + ":" + str(chalk_rb_canvas) + ":" + chalk_changes_window):
+		return
+	chalk_ready_at = OS.get_ticks_msec() + CHALK_DEBOUNCE_MS
+	var command = "!chalkrollback " + ("server" if entry[0] == "0" else entry[0]) + " " + chalk_changes_window
+	if chalk_rb_canvas >= 0:
+		command += " " + str(chalk_rb_canvas)
+	if check:
+		command += " check"
+	_say(command)
+
+
+func _picked_change():
+	for entry in chalk_changes:
+		if entry[0] == chalk_changes_pick:
+			return entry
+	return null
+
+
+func _window_name():
+	for w in CHANGE_WINDOWS:
+		if w[0] == chalk_changes_window:
+			return w[1]
+	return chalk_changes_window
+
+
+func _ago_text(minutes):
+	if minutes < 1:
+		return "just now"
+	if minutes < 60:
+		return str(minutes) + "m ago"
+	if minutes < 1440:
+		return str(minutes / 60) + "h ago"
+	return str(minutes / 1440) + "d ago"
+
+
+func _rebuild_chalk_changes():
+	if not chalk_changes_open:
+		return
+	var waiting = chalk_changes.empty() and OS.get_ticks_msec() - chalk_changes_opened_at < 4000
+	var signature = str([chalk_changes, chalk_changes_pick, waiting])
+	if signature == chalk_changes_signature:
+		return
+	chalk_changes_signature = signature
+
+	for child in chalk_changes_rows.get_children():
+		chalk_changes_rows.remove_child(child)
+		child.queue_free()
+
+	chalk_changes_note.visible = chalk_changes.empty()
+	if chalk_changes.empty():
+		chalk_changes_note.text = "Loading..." if waiting else "Nobody changed the chalk in this time"
+
+	var font = _small_font()
+	for entry in chalk_changes:
+		var box = VBoxContainer.new()
+		box.add_constant_override("separation", 0)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chalk_changes_rows.add_child(box)
+
+		var who = Button.new()
+		who.text = entry[1]
+		who.clip_text = true
+		who.align = Button.ALIGN_LEFT
+		who.focus_mode = Control.FOCUS_NONE
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_glass_button(who)
+		if entry[0] == chalk_changes_pick:
+			who.add_stylebox_override("normal", _glass(Color(0.3, 1.0, 1.0, 0.40), Color(0.8, 1.0, 1.0, 0.9), 8, 0))
+		who.connect("pressed", self, "_on_chalk_change_pick", [entry[0]])
+		box.add_child(who)
+		_add_tooltip(who, entry[1], "Steam ID " + entry[0] if entry[0] != "0" else "Admin commands, loads and rollbacks")
+
+		var detail = Label.new()
+		var parts = []
+		for i in range(CHALK_CANVASES):
+			if int(entry[3][i]) > 0:
+				parts.append("c" + str(i) + " " + str(entry[3][i]))
+		var per_canvas = ""
+		for part in parts:
+			per_canvas += part + "  "
+		detail.text = "   " + str(entry[2]) + " changes   " + per_canvas + " " + _ago_text(int(entry[4]))
+		detail.add_color_override("font_color", Color(1, 1, 1, 0.65))
+		if font != null:
+			detail.add_font_override("font", font)
+		box.add_child(detail)
+
+	panel.rect_size = Vector2()
+
+
+# keeps the list at a sensible height, the rest scrolls (less when the panel is near the bottom of the screen)
+func _fit_changes():
+	if chalk_changes_scroll == null or chalk_changes_rows == null:
+		return
+	var content = chalk_changes_rows.get_combined_minimum_size().y
+	var room = CHANGES_MAX_HEIGHT
+	if chalk_changes_scroll.is_inside_tree():
+		room = min(room, get_viewport().get_visible_rect().size.y - chalk_changes_scroll.rect_global_position.y - 120)
+	var height = floor(clamp(content, 0, max(60, room)))
+	if chalk_changes_scroll.rect_min_size.y != height:
+		chalk_changes_scroll.rect_min_size = Vector2(CHANGES_WIDTH, height)
+		chalk_changes_scroll.rect_size = Vector2(CHANGES_WIDTH, height)
+		panel.rect_size = Vector2()
+
+
+func _refresh_chalk_changes(now):
+	chalk_changes_button.visible = is_admin
+	chalk_changes_button.text = ("-  " if chalk_changes_open else "+  ") + "Recent changes"
+	var show = is_admin and chalk_changes_open
+	if chalk_changes_box.visible != show:
+		chalk_changes_box.visible = show
+		panel.rect_size = Vector2()
+	# the menu is wider while this is open, so the list and its buttons fit
+	var width = CHANGES_WIDTH if show else 0
+	if chalk_box.rect_min_size.x != width:
+		chalk_box.rect_min_size = Vector2(width, 0)
+		panel.rect_size = Vector2()
+	if not show:
+		return
+
+	for i in range(CHANGE_WINDOWS.size()):
+		chalk_changes_window_buttons[i].pressed = CHANGE_WINDOWS[i][0] == chalk_changes_window
+
+	var entry = _picked_change()
+	if entry != null and chalk_rb_canvas >= 0 and int(entry[3][chalk_rb_canvas]) == 0:
+		chalk_rb_canvas = -1 # that player did not touch the canvas that was picked
+	chalk_rb_all.pressed = chalk_rb_canvas == -1
+	for i in range(CHALK_CANVASES):
+		chalk_rb_canvas_buttons[i].pressed = chalk_rb_canvas == i
+		chalk_rb_canvas_buttons[i].disabled = entry == null or int(entry[3][i]) == 0
+	chalk_rb_all.disabled = entry == null
+
+	if entry == null:
+		chalk_rb_label.text = "Pick a player above"
+	else:
+		var count = int(entry[2]) if chalk_rb_canvas < 0 else int(entry[3][chalk_rb_canvas])
+		var where = "all canvases" if chalk_rb_canvas < 0 else "canvas " + str(chalk_rb_canvas)
+		chalk_rb_label.text = "Roll back " + entry[1] + ": " + str(count) + " changes on " + where + ", last " + _window_name()
+	chalk_rb_check.disabled = entry == null or now < chalk_ready_at
+	var key = "" if entry == null else "rollback:" + entry[0] + ":" + str(chalk_rb_canvas) + ":" + chalk_changes_window
+	chalk_rb_button.text = "Sure?" if entry != null and _armed(key, now) else "Roll back"
+	chalk_rb_button.disabled = entry == null or now < chalk_ready_at
+	_fit_changes()
 
 
 func _poll_chalk(net, lobby):
@@ -1914,9 +2273,26 @@ func _poll_chalk(net, lobby):
 		if browse.size() >= 2 and browse[0] == chalk_browse_id:
 			chalk_browse_names = Array(browse[1].split(",", false))
 
+	if chalk_changes_open and not (is_admin and chalk_open):
+		_close_chalk_changes()
+	if chalk_changes_open:
+		chalk_changes = []
+		for entry in str(steam.getLobbyData(lobby, "wp_cx" + me)).split(";", false):
+			var bits = entry.split("~")
+			if bits.size() >= 5:
+				var per = []
+				for n in bits[3].split(",", false):
+					per.append(int(n))
+				while per.size() < CHALK_CANVASES:
+					per.append(0)
+				chalk_changes.append([bits[0], bits[1], int(bits[2]), per, int(bits[4])])
+		if chalk_changes_pick != "" and _picked_change() == null and not chalk_changes.empty():
+			chalk_changes_pick = ""
+
 	if chalk_open:
 		_rebuild_chalk(net, lobby)
 		_rebuild_chalk_all()
+		_rebuild_chalk_changes()
 
 
 # every chalk canvas in the world, found once (and again after the map changes)
@@ -2115,11 +2491,13 @@ func _refresh_chalk(now):
 	if chalk_offer_row.visible:
 		chalk_offer_label.text = offer[0] + " shares \"" + offer[1] + "\""
 
-	chalk_count_label.text = str(chalk_names.size()) + " of " + str(chalk_max) + " saves"
+	chalk_saves_button.text = ("-  " if chalk_saves_open else "+  ") + "My saves  (" + str(chalk_names.size()) + " of " + str(chalk_max) + ")"
+	chalk_list.visible = chalk_saves_open
 
 	chalk_all_button.visible = is_admin
 	chalk_all_button.text = ("-  " if chalk_all_open else "+  ") + "All players"
 	chalk_all_list.visible = is_admin and chalk_all_open
+	_refresh_chalk_changes(now)
 
 	var wait = int(ceil((chalk_load_ready_at - now) / 1000.0))
 	for row in chalk_list.get_children() + chalk_all_list.get_children():
@@ -2142,6 +2520,8 @@ func _on_chalk_toggle():
 	chalk_open = not chalk_open
 	if not chalk_open and chalk_all_open:
 		_close_chalk_all()
+	if not chalk_open and chalk_changes_open:
+		_close_chalk_changes()
 	chalk_signature = ""
 	chalk_share_for = ""
 	chalk_armed.clear()
@@ -2887,6 +3267,8 @@ func _load_config():
 		prev_title = str(data["prev_title"])
 	if typeof(data) == TYPE_DICTIONARY and data.has("collapsed"):
 		collapsed = bool(data["collapsed"])
+	if typeof(data) == TYPE_DICTIONARY and data.has("saves_open"):
+		chalk_saves_open = bool(data["saves_open"])
 	if typeof(data) == TYPE_DICTIONARY and data.has("chat_custom"):
 		var saved = str(data["chat_custom"]).replace("#", "")
 		chat_custom = saved.to_upper() if saved.length() == 6 and saved.is_valid_hex_number() else ""
@@ -2897,5 +3279,5 @@ func _save_config():
 	if file.open(CONFIG_PATH, File.WRITE) != OK:
 		return
 	file.store_string(to_json({"x": panel.rect_position.x, "y": panel.rect_position.y, "prev_title": prev_title,
-		"collapsed": collapsed, "chat_custom": chat_custom}))
+		"collapsed": collapsed, "chat_custom": chat_custom, "saves_open": chalk_saves_open}))
 	file.close()
