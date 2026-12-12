@@ -35,7 +35,8 @@ var items = [] # [kind, Vector3, rotation degrees, size percent]
 var dirty = false
 
 var root = null # Spatial under the main zone holding the decorations
-var snow_node = null
+var snow_node = null # close flakes around the camera
+var snow_far = null # bigger flakes far around, so it snows across the whole map
 var snow_moved_once = false
 var zone_node = null
 var res = {} # meshes and materials made here, freed with this node
@@ -217,6 +218,9 @@ func _clear():
 	if snow_node != null and is_instance_valid(snow_node):
 		snow_node.queue_free()
 	snow_node = null
+	if snow_far != null and is_instance_valid(snow_far):
+		snow_far.queue_free()
+	snow_far = null
 
 
 func _build(zone):
@@ -242,8 +246,10 @@ func _build(zone):
 			node.add_child(shadow)
 	if snow:
 		snow_node = _make_snow()
+		snow_far = _make_snow_far()
 		snow_moved_once = false
 		zone.add_child(snow_node)
+		zone.add_child(snow_far)
 	if cover:
 		_apply_cover(zone)
 
@@ -301,6 +307,41 @@ func _make_snow():
 	return p
 
 
+# far flakes: GPU particles (the game runs on GLES3) in a 160 m square around the camera, bigger so they still show
+# at a distance. They move with the camera in 20 m steps; the flakes themselves stay where they fall.
+func _make_snow_far():
+	var p = Particles.new()
+	p.name = "WolfparkSnowFar"
+	p.amount = 6000
+	p.lifetime = 14.0
+	p.preprocess = 14.0
+	p.local_coords = false
+	p.visibility_aabb = AABB(Vector3(-90, -40, -90), Vector3(180, 60, 180))
+	var pm = ParticlesMaterial.new()
+	pm.emission_shape = ParticlesMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(80, 4, 80)
+	pm.direction = Vector3(0, -1, 0)
+	pm.spread = 10.0
+	pm.gravity = Vector3(0.25, -0.35, 0.1)
+	pm.initial_velocity = 1.5
+	pm.initial_velocity_random = 0.4
+	pm.scale = 1.0
+	pm.scale_random = 0.5
+	p.process_material = pm
+	var quad = QuadMesh.new()
+	quad.size = Vector2(0.22, 0.22)
+	var mat = SpatialMaterial.new()
+	mat.flags_unshaded = true
+	mat.flags_transparent = true
+	mat.params_billboard_mode = SpatialMaterial.BILLBOARD_PARTICLES
+	mat.albedo_color = Color(1, 1, 1, 0.8)
+	quad.material = mat
+	p.draw_pass_1 = quad
+	res["snow_far_mesh"] = quad
+	res["snow_far_process"] = pm
+	return p
+
+
 func _follow_snow():
 	if snow_node == null or not is_instance_valid(snow_node):
 		return
@@ -318,6 +359,19 @@ func _follow_snow():
 	snow_node.global_transform = Transform(Basis(), want)
 	if jump:
 		snow_node.restart() # a teleport (arriving, leaving a building): fill the air at once instead of waiting for it to fall
+	_follow_far(camera.global_transform.origin, jump)
+
+
+func _follow_far(cam_pos, jump):
+	if snow_far == null or not is_instance_valid(snow_far):
+		return
+	var want = cam_pos + Vector3(0, 22, 0)
+	var now = snow_far.global_transform.origin
+	if not jump and Vector2(want.x - now.x, want.z - now.z).length() < 20.0 and abs(want.y - now.y) < 8.0:
+		return
+	snow_far.global_transform = Transform(Basis(), want)
+	if jump:
+		snow_far.restart()
 
 
 # --- the decorations, built from simple shapes into one mesh each (a few draw calls per decoration) ---
@@ -622,7 +676,7 @@ func _cover_walk(start, deco):
 	while not stack.empty():
 		var node = stack.pop_back()
 		var lower = node.name.to_lower()
-		if lower.find("water") != -1 or lower.find("chalk") != -1 or node == snow_node:
+		if lower.find("water") != -1 or lower.find("chalk") != -1 or node == snow_node or node == snow_far:
 			continue
 		if node == root and not deco:
 			continue # our decorations get their own, gentler snow

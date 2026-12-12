@@ -1,3 +1,7 @@
+## 1.22.1
+- **Snowfall across the whole map.** Besides the close flakes around you, a wide layer of bigger flakes now falls across
+  about 160 m around you, so it snows everywhere you look, out to the fog.
+
 ## 1.22.0
 - **Snow blanket.** In the winter and christmas themes the whole main island is covered in snow: the ground, paths,
   roofs, benches, rocks and the tops of the tree canopies (the snow sways with the leaves). Steep sides, tree trunks and
