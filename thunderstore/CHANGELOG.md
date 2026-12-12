@@ -1,3 +1,11 @@
+## 1.22.0
+- **Snow blanket.** In the winter and christmas themes the whole main island is covered in snow: the ground, paths,
+  roofs, benches, rocks and the tops of the tree canopies (the snow sways with the leaves). Steep sides, tree trunks and
+  cliffs keep their colors, the edges are patchy, the water stays open, and chalk canvases are left alone. The sky turns
+  a cooler winter white while it's on. The decorations only get snow on flat tops, so the Christmas trees stay green.
+  Admins turn it on or off with !mapsnow (needs the updated Map Themes plugin; it's on by default).
+- Fixed the falling snow sometimes not showing.
+
 ## 1.21.0
 - **Seasonal map decorations.** On a server with the Map Themes plugin, a seasonal theme shows decorations on the main
   island: Christmas trees, snowmen, presents and candy canes, plus gentle snowfall. Only players with this mod see them;

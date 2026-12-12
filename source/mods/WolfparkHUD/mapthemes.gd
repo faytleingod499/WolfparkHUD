@@ -29,7 +29,8 @@ var pending_parts = {}
 var pending_count = 0
 var pending_since = 0
 var theme = 0 # 0 off, 1 winter, 2 christmas
-var snow = false
+var snow = false # snowfall
+var cover = false # the snow blanket on every surface that faces up
 var items = [] # [kind, Vector3, rotation degrees, size percent]
 var dirty = false
 
@@ -93,6 +94,7 @@ func _forget():
 	pending_parts = {}
 	theme = 0
 	snow = false
+	cover = false
 	items = []
 	dirty = true
 
@@ -146,7 +148,9 @@ func _take_line(body):
 	pending_rev = -1
 	pending_parts = {}
 	theme = int(clamp(int(parts[4]), 0, 2))
-	snow = parts[5] == "1"
+	# 0 nothing, 1 snowfall, 2 snowfall and the snow blanket
+	snow = int(parts[5]) >= 1
+	cover = int(parts[5]) >= 2
 	items = parse_items(PoolStringArray(all).join(";"))
 	dirty = true
 
@@ -186,6 +190,8 @@ func _physics_process(_delta):
 		dirty = false
 		_build(zone)
 	_follow_snow()
+	if cover:
+		_winter_sky(true)
 
 
 func _zone():
@@ -203,6 +209,8 @@ func _zone():
 
 
 func _clear():
+	_remove_cover()
+	_winter_sky(false)
 	if root != null and is_instance_valid(root):
 		root.queue_free()
 	root = null
@@ -236,6 +244,8 @@ func _build(zone):
 		snow_node = _make_snow()
 		snow_moved_once = false
 		zone.add_child(snow_node)
+	if cover:
+		_apply_cover(zone)
 
 
 # the decoration stands on the ground under (or just above) where the admin stood
@@ -489,3 +499,193 @@ func _candycane(parts):
 		var basis = Basis(Vector3(0, 0, 1), -a)
 		var center = Vector3(bend - cos(a) * bend, y + sin(a) * bend, 0)
 		_add(parts, "red" if (i + k) % 2 == 0 else "cane_white", _cyl(r, r, band * 0.95, 10), Transform(basis, center))
+
+
+# --- the snow blanket ---
+# Every surface of the main island that faces up gets a second pass drawn on top of it (the material's next_pass): white
+# where the surface faces up, nothing on steep sides, with soft patchy edges. The game's own materials are never changed:
+# each one used on the island is copied once with the snow pass added, the copy is put on the node, and everything is
+# put back as it was when the theme ends or the server is left. Water, chalk canvases, see-through and unshaded things
+# are left alone. The tree canopies sway (the game's leaf shader), so their snow sways the same way.
+
+const SNOW_SHADER = """
+shader_type spatial;
+render_mode diffuse_lambert, specular_disabled;
+uniform float coverage = 0.5;
+uniform float lift = 0.025;
+uniform float wobble_speed = 0.0;
+uniform float wobble_amt = 0.0;
+varying float up;
+varying vec3 wpos;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+void vertex() {
+	if (wobble_amt > 0.0) {
+		VERTEX.x += sin(TIME * VERTEX.x * wobble_speed) * wobble_amt;
+		VERTEX.y += sin(TIME * VERTEX.y * wobble_speed) * wobble_amt;
+		VERTEX.z += sin(TIME * VERTEX.z * wobble_speed) * wobble_amt;
+	}
+	up = normalize((WORLD_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+	// lift every vertex straight up by the same amount (in world meters), so neighbouring faces stay joined:
+	// object space up = transpose(R) * up / scale for a node with uniform scale
+	mat3 w = mat3(WORLD_MATRIX);
+	VERTEX += transpose(w) * vec3(0.0, lift, 0.0) / max(dot(w[0], w[0]), 0.0001);
+	wpos = (WORLD_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	float edge = noise(wpos.xz * 0.6) * 0.22 + noise(wpos.xz * 2.7) * 0.1;
+	if (up < coverage + edge) {
+		discard;
+	}
+	float glint = noise(wpos.xz * 8.0);
+	// cool white: the island's light is warm and golden, so the snow brings a little cold light of its own
+	ALBEDO = mix(vec3(0.80, 0.86, 0.96), vec3(0.95, 0.97, 1.0), glint);
+	EMISSION = vec3(0.2, 0.23, 0.3);
+	ROUGHNESS = 1.0;
+}
+"""
+
+var cover_copies = {} # the game's material -> its copy with the snow pass
+var cover_copies_deco = {} # the same for our decorations (snow only on flat tops)
+var cover_deco = false
+var cover_undo = [] # [node, "surface" or "override", surface index, what was there before]
+
+
+func _snow_pass(wobble_speed = 0.0, wobble_amt = 0.0, coverage = 0.5):
+	var key = "snow_pass_" + str(wobble_speed) + "_" + str(wobble_amt) + "_" + str(coverage)
+	if res.has(key):
+		return res[key]
+	if not res.has("snow_shader"):
+		var shader = Shader.new()
+		shader.code = SNOW_SHADER
+		res["snow_shader"] = shader
+	var m = ShaderMaterial.new()
+	m.shader = res["snow_shader"]
+	m.set_shader_param("wobble_speed", wobble_speed)
+	m.set_shader_param("wobble_amt", wobble_amt)
+	m.set_shader_param("coverage", coverage)
+	res[key] = m
+	return m
+
+
+# the copy of a material with the snow pass, or null for materials that get no snow
+func _snowy(m):
+	if m == null:
+		return null
+	var copies = cover_copies_deco if cover_deco else cover_copies
+	if copies.has(m):
+		return copies[m]
+	var copy = null
+	var path = m.resource_path.to_lower()
+	if path.find("water") == -1 and m.next_pass == null:
+		if m is SpatialMaterial:
+			if not m.flags_transparent and not m.flags_unshaded and m.params_billboard_mode == SpatialMaterial.BILLBOARD_DISABLED:
+				copy = m.duplicate()
+				# the decorations only get snow on flat tops (present lids, the hat), so the trees stay green
+				copy.next_pass = _snow_pass(0.0, 0.0, 0.85 if cover_deco else 0.5)
+		elif m is ShaderMaterial and m.shader != null:
+			# only the game's swaying leaf shader (tree canopies): opaque, and its sway can be copied into the snow pass.
+			# Known by its settings; the code is checked too when the engine keeps it (a headless engine doesn't).
+			var code = m.shader.code
+			var leafy = m.get_shader_param("wobble_amt") != null and m.get_shader_param("albedo") != null
+			if path.find("leaf_material") != -1 or path.get_file().begins_with("tree_"):
+				leafy = true # the game's canopies (their own copies live in tree_2/tree_3)
+			if leafy and code != "" and (code.find("ALPHA") != -1 or code.find("render_mode") != -1):
+				leafy = false
+			if leafy:
+				copy = m.duplicate()
+				var speed = m.get_shader_param("wobble_speed")
+				var amt = m.get_shader_param("wobble_amt")
+				# the game's leaf values when the engine doesn't say (0.07 and 0.25 in leaf_material.tres)
+				copy.next_pass = _snow_pass(float(speed) if speed != null else 0.07, float(amt) if amt != null else 0.25)
+	copies[m] = copy
+	return copy
+
+
+func _apply_cover(zone):
+	_cover_walk(zone, false)
+	if root != null and is_instance_valid(root):
+		_cover_walk(root, true)
+
+
+func _cover_walk(start, deco):
+	cover_deco = deco
+	var stack = [start]
+	while not stack.empty():
+		var node = stack.pop_back()
+		var lower = node.name.to_lower()
+		if lower.find("water") != -1 or lower.find("chalk") != -1 or node == snow_node:
+			continue
+		if node == root and not deco:
+			continue # our decorations get their own, gentler snow
+		if node is MeshInstance and node.mesh != null:
+			if node.material_override != null:
+				_cover_override(node)
+			else:
+				for i in range(node.mesh.get_surface_count()):
+					var own = node.get_surface_material(i)
+					var copy = _snowy(own if own != null else node.mesh.surface_get_material(i))
+					if copy != null:
+						cover_undo.append([node, "surface", i, own])
+						node.set_surface_material(i, copy)
+		elif node is MultiMeshInstance:
+			if node.material_override != null:
+				_cover_override(node)
+			elif node.multimesh != null and node.multimesh.mesh != null and node.multimesh.mesh.get_surface_count() == 1:
+				var copy = _snowy(node.multimesh.mesh.surface_get_material(0))
+				if copy != null:
+					cover_undo.append([node, "override", 0, null])
+					node.material_override = copy
+		for child in node.get_children():
+			stack.append(child)
+
+
+func _cover_override(node):
+	var copy = _snowy(node.material_override)
+	if copy != null:
+		cover_undo.append([node, "override", 0, node.material_override])
+		node.material_override = copy
+
+
+# the game's WorldEnvironment script (game_worldenv.gd) eases its colors towards des_color every frame; while the
+# blanket is on (and it isn't raining) the sky and fog get a cooler winter white. _rain_env(rain, true) puts it back.
+const WINTER_SKY = Color("#e9eef2")
+var sky_env = null
+
+
+func _winter_sky(on):
+	if on:
+		if sky_env == null or not is_instance_valid(sky_env):
+			sky_env = null
+			var scene = get_tree().current_scene
+			var env = scene.find_node("WorldEnvironment", true, false) if scene != null else null
+			if env != null and env.get("des_color") != null and env.has_method("_rain_env"):
+				sky_env = env
+		if sky_env != null and not sky_env.rain:
+			sky_env.des_color = WINTER_SKY
+	elif sky_env != null:
+		if is_instance_valid(sky_env):
+			sky_env._rain_env(sky_env.rain, true)
+		sky_env = null
+
+
+func _remove_cover():
+	for entry in cover_undo:
+		var node = entry[0]
+		if not is_instance_valid(node):
+			continue
+		if entry[1] == "surface":
+			node.set_surface_material(entry[2], entry[3])
+		else:
+			node.material_override = entry[3]
+	cover_undo = []
+	cover_copies = {}
+	cover_copies_deco = {}

@@ -130,6 +130,7 @@ const ARG_HINTS = {
 	"maptheme": ["off, winter, christmas or auto", false],
 	"mapadd": ["tree, smalltree, snowman, present or candycane, then size % (optional)", true],
 	"mapclear": ["type all to remove every decoration", true],
+	"mapsnow": ["on or off", false],
 	"joinmessage": ["new message (optional)", false],
 	"strikes": ["player (optional)", false],
 }
