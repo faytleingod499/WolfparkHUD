@@ -935,12 +935,14 @@ func _process_crunch(delta):
 				continue
 			seen[node] = true
 			if on_snow:
+				var pick = crunch_streams[crunch_streams.size() - 1] if name == "step_fastrun" else crunch_streams[randi() % CRUNCH_VARIANTS]
 				if not crunch_swapped.has(node):
+					# just stepped onto snow: crunch right away. (Waiting for a quiet moment missed it while running:
+					# the running step never reported itself as not playing until the player slowed down.)
 					crunch_swapped[node] = node.stream
-				# between steps, pick another crunch for the next one
-				if not node.playing:
-					var pick = crunch_streams[crunch_streams.size() - 1] if name == "step_fastrun" else crunch_streams[randi() % CRUNCH_VARIANTS]
 					node.stream = pick
+				elif not node.playing:
+					node.stream = pick # between steps, another crunch for the next one
 			elif crunch_swapped.has(node):
 				node.stream = crunch_swapped[node]
 				crunch_swapped.erase(node)

@@ -1,3 +1,6 @@
+## 1.23.4
+- The snow crunch now starts right away when you run onto the snow (it used to wait until you slowed down).
+
 ## 1.23.3
 - Fixed the snow crunch not playing with Calico installed (Calico keeps the step sounds outside the player while they are not playing).
 
