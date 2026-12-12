@@ -1,3 +1,6 @@
+## 1.23.5
+- A softer snow crunch: smooth, low and gentle, without the sharp clicks.
+
 ## 1.23.4
 - The snow crunch now starts right away when you run onto the snow (it used to wait until you slowed down).
 

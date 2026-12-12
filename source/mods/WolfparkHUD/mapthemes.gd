@@ -814,7 +814,7 @@ func _remove_cover():
 
 const STEP_NODES = ["step", "step_run", "step_fastrun"]
 const CRUNCH_RATE = 22050
-const CRUNCH_PITCH = 0.55 # Fayt: "way lower, snow crunch is a deeper sound" (about 10 semitones below how it is made)
+const CRUNCH_PITCH = 0.8 # deep from the filters; only a little slower than made (0.55 sounded grainy in game)
 const CRUNCH_VARIANTS = 6
 var crunch_streams = [] # AudioStreamRandomPitch around each made crunch
 var crunch_swapped = {} # step node -> its own stream, while it plays crunches
@@ -822,59 +822,52 @@ var crunch_timer = 0.0
 
 
 static func make_crunch(seed_value, duration, fast = false):
+	# A soft crunch: low, filtered noise pressed down smoothly, with gentle bumps of grain in it. Every bump fades in and
+	# out (no instant starts and no single-sample clicks, which sounded like digital clicks in game).
 	var rng = RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var n = int(duration * CRUNCH_RATE)
+	# the grain pattern: overlapping smooth bumps (raised-cosine windows), denser in the heel part of the step
+	var pattern = []
+	pattern.resize(n)
+	for i in range(n):
+		pattern[i] = 0.25 # a little steady texture under the bumps
+	var bumps = rng.randi_range(26, 38) if not fast else rng.randi_range(12, 18)
+	for b in range(bumps):
+		var t = duration * (0.03 + pow(rng.randf(), 1.25) * 0.85)
+		var width = int(rng.randf_range(0.004, 0.012) * CRUNCH_RATE)
+		var start = int(t * CRUNCH_RATE) - width / 2
+		var amp = rng.randf_range(0.5, 1.0)
+		for k in range(width):
+			var i = start + k
+			if i >= 0 and i < n:
+				pattern[i] += amp * (0.5 - 0.5 * cos(TAU * float(k) / width))
+	# the step's shape: eased in over ~20 ms (a press, not a hit), fading out
+	var attack = 0.02 * CRUNCH_RATE
+	# noise, band-limited to the soft low-mid range, shaped by the pattern and the step; plus a gentle low body
+	var lp1 = 0.0
+	var lp2 = 0.0
+	var hp_in = 0.0
+	var hp_out = 0.0
+	var body = 0.0
 	var buf = []
 	buf.resize(n)
-	for i in range(n):
-		buf[i] = 0.0
-	# the crackles: short separate noise grains in two presses (heel, then toe), loud ones rare, with gaps between them
-	var grains = rng.randi_range(55, 80) if not fast else rng.randi_range(28, 40)
-	for g in range(grains):
-		var t = 0.0
-		if fast or rng.randf() < 0.6:
-			t = duration * (0.02 + pow(rng.randf(), 1.4) * 0.38) # the heel press, the first ~40 %
-		else:
-			t = duration * (0.45 + pow(rng.randf(), 1.3) * 0.45) # the toe press
-		var start = int(t * CRUNCH_RATE)
-		var length = int(rng.randf_range(0.0006, 0.0028) * CRUNCH_RATE)
-		var env = pow(max(0.0, 1.0 - t / duration), 0.6)
-		var amp = (0.12 + 0.88 * pow(rng.randf(), 2.2)) * env
-		for k in range(length):
-			var i = start + k
-			if i >= n:
-				break
-			buf[i] += rng.randf_range(-1.0, 1.0) * amp * exp(-6.0 * float(k) / max(1, length))
-		# now and then a sharp click, like a crystal breaking
-		if rng.randf() < 0.22 and start < n:
-			buf[start] += rng.randf_range(-1.0, 1.0) * amp * 1.6
-	# the body: low, soft noise pressed down with the heel and eased off with the toe (the deep part of a snow step)
-	var body = 0.0
-	var body_a = 0.05
-	for i in range(n):
-		var t = float(i) / n
-		var shape = min(1.0, t / 0.06) * pow(max(0.0, 1.0 - t), 1.6)
-		body += body_a * (rng.randf_range(-1.0, 1.0) - body)
-		buf[i] += body * shape * (2.6 if not fast else 1.8)
-	# filters: keep the lows (cut only rumble below ~120 Hz) and soften the top
-	var hp_prev_in = 0.0
-	var hp_prev_out = 0.0
-	var hp_a = 0.966
-	var lp = 0.0
-	var lp_a = 0.3
 	var peak = 0.0001
 	for i in range(n):
-		var x = buf[i]
-		var y = hp_a * (hp_prev_out + x - hp_prev_in)
-		hp_prev_in = x
-		hp_prev_out = y
-		lp += lp_a * (y - lp)
-		buf[i] = lp
-		peak = max(peak, abs(lp))
-	# fade the last few milliseconds so it never clicks off
-	var fade = int(0.012 * CRUNCH_RATE)
-	var gain = 0.28 / peak
+		var t = float(i) / n
+		var shape = min(1.0, i / attack) * pow(max(0.0, 1.0 - t), 1.3)
+		var x = rng.randf_range(-1.0, 1.0)
+		lp1 += 0.22 * (x - lp1) # two gentle low-pass stages (~900 Hz): soft and deep, no hiss
+		lp2 += 0.22 * (lp1 - lp2)
+		var y = 0.975 * (hp_out + lp2 - hp_in) # high-pass ~90 Hz
+		hp_in = lp2
+		hp_out = y
+		body += 0.03 * (rng.randf_range(-1.0, 1.0) - body)
+		var v = y * pattern[i] * shape + body * shape * 1.2
+		buf[i] = v
+		peak = max(peak, abs(v))
+	var fade = int(0.015 * CRUNCH_RATE)
+	var gain = 0.22 / peak
 	var data = PoolByteArray()
 	data.resize(n * 2)
 	for i in range(n):
@@ -888,7 +881,7 @@ static func make_crunch(seed_value, duration, fast = false):
 		data[i * 2 + 1] = (s16 >> 8) & 0xFF
 	var sample = AudioStreamSample.new()
 	sample.format = AudioStreamSample.FORMAT_16_BITS
-	sample.mix_rate = int(CRUNCH_RATE * CRUNCH_PITCH) # played a bit slower than made: a deeper crunch
+	sample.mix_rate = int(CRUNCH_RATE * CRUNCH_PITCH) # played a bit slower than made: deeper
 	sample.stereo = false
 	sample.data = data
 	return sample
@@ -899,12 +892,12 @@ func _make_crunches():
 		return
 	for v in range(CRUNCH_VARIANTS):
 		var wrap = AudioStreamRandomPitch.new()
-		wrap.audio_stream = make_crunch(9101 + v * 77, 0.15 + 0.008 * v) # about 0.27-0.34 s once slowed
-		wrap.random_pitch = 1.15
+		wrap.audio_stream = make_crunch(9101 + v * 77, 0.2 + 0.01 * v) # about 0.25-0.31 s once slowed
+		wrap.random_pitch = 1.1
 		crunch_streams.append(wrap)
 	# a shorter, lighter one for the sprint step
 	var fast = AudioStreamRandomPitch.new()
-	fast.audio_stream = make_crunch(5555, 0.068, true) # about 0.12 s once slowed
+	fast.audio_stream = make_crunch(5555, 0.1, true) # about 0.12 s once slowed
 	fast.random_pitch = 1.2
 	crunch_streams.append(fast)
 	res["crunch_streams"] = crunch_streams
