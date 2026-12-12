@@ -44,11 +44,13 @@ var poll_timer = 0.0
 
 
 func _exit_tree():
+	_restore_steps()
 	_clear()
 	res = {}
 
 
 func _process(delta):
+	_process_crunch(delta)
 	poll_timer += delta
 	if poll_timer < 0.5:
 		return
@@ -210,6 +212,7 @@ func _zone():
 
 
 func _clear():
+	_restore_steps()
 	_remove_cover()
 	_winter_sky(false)
 	if root != null and is_instance_valid(root):
@@ -801,3 +804,162 @@ func _remove_cover():
 	cover_undo = []
 	cover_copies = {}
 	cover_copies_deco = {}
+
+
+# --- snow crunch footsteps ---
+# While the snow blanket is on, the footsteps of everyone walking on snow on the main island crunch. The game plays steps
+# through each player's sound_manager nodes "step", "step_run" and "step_fastrun" (timed by the walk animation, 3D, SFX
+# bus), so their sound is swapped for a crunch while that player stands on snow and put back otherwise. The crunches
+# are made here in code (no sound files): a burst of tiny crackles, dense at first and fading, filtered.
+
+const STEP_NODES = ["step", "step_run", "step_fastrun"]
+const CRUNCH_RATE = 22050
+const CRUNCH_VARIANTS = 6
+var crunch_streams = [] # AudioStreamRandomPitch around each made crunch
+var crunch_swapped = {} # step node -> its own stream, while it plays crunches
+var crunch_timer = 0.0
+
+
+static func make_crunch(seed_value, duration, fast = false):
+	var rng = RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var n = int(duration * CRUNCH_RATE)
+	var buf = []
+	buf.resize(n)
+	for i in range(n):
+		buf[i] = 0.0
+	# the crackles: short separate noise grains in two presses (heel, then toe), loud ones rare, with gaps between them
+	var grains = rng.randi_range(55, 80) if not fast else rng.randi_range(28, 40)
+	for g in range(grains):
+		var t = 0.0
+		if fast or rng.randf() < 0.6:
+			t = duration * (0.02 + pow(rng.randf(), 1.4) * 0.38) # the heel press, the first ~40 %
+		else:
+			t = duration * (0.45 + pow(rng.randf(), 1.3) * 0.45) # the toe press
+		var start = int(t * CRUNCH_RATE)
+		var length = int(rng.randf_range(0.0006, 0.0028) * CRUNCH_RATE)
+		var env = pow(max(0.0, 1.0 - t / duration), 0.6)
+		var amp = (0.12 + 0.88 * pow(rng.randf(), 2.2)) * env
+		for k in range(length):
+			var i = start + k
+			if i >= n:
+				break
+			buf[i] += rng.randf_range(-1.0, 1.0) * amp * exp(-6.0 * float(k) / max(1, length))
+		# now and then a sharp click, like a crystal breaking
+		if rng.randf() < 0.22 and start < n:
+			buf[start] += rng.randf_range(-1.0, 1.0) * amp * 1.6
+	# filters: cut the rumble below ~350 Hz and soften the very top
+	var hp_prev_in = 0.0
+	var hp_prev_out = 0.0
+	var hp_a = 0.91
+	var lp = 0.0
+	var lp_a = 0.42
+	var peak = 0.0001
+	for i in range(n):
+		var x = buf[i]
+		var y = hp_a * (hp_prev_out + x - hp_prev_in)
+		hp_prev_in = x
+		hp_prev_out = y
+		lp += lp_a * (y - lp)
+		buf[i] = lp
+		peak = max(peak, abs(lp))
+	# fade the last few milliseconds so it never clicks off
+	var fade = int(0.012 * CRUNCH_RATE)
+	var gain = 0.4 / peak
+	var data = PoolByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		var v = buf[i] * gain
+		if i > n - fade:
+			v *= float(n - i) / fade
+		var s16 = int(clamp(v, -1.0, 1.0) * 32767.0)
+		if s16 < 0:
+			s16 += 65536
+		data[i * 2] = s16 & 0xFF
+		data[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var sample = AudioStreamSample.new()
+	sample.format = AudioStreamSample.FORMAT_16_BITS
+	sample.mix_rate = CRUNCH_RATE
+	sample.stereo = false
+	sample.data = data
+	return sample
+
+
+func _make_crunches():
+	if not crunch_streams.empty():
+		return
+	for v in range(CRUNCH_VARIANTS):
+		var wrap = AudioStreamRandomPitch.new()
+		wrap.audio_stream = make_crunch(9101 + v * 77, 0.24 + 0.012 * v)
+		wrap.random_pitch = 1.15
+		crunch_streams.append(wrap)
+	# a shorter, lighter one for the sprint step
+	var fast = AudioStreamRandomPitch.new()
+	fast.audio_stream = make_crunch(5555, 0.11, true)
+	fast.random_pitch = 1.2
+	crunch_streams.append(fast)
+	res["crunch_streams"] = crunch_streams
+
+
+func _process_crunch(delta):
+	crunch_timer += delta
+	if crunch_timer < 0.1:
+		return
+	crunch_timer = 0.0
+	var want = cover and map_on and theme != 0 and zone_node != null and is_instance_valid(zone_node) and zone_node.is_inside_tree() and zone_node.visible
+	if not want:
+		_restore_steps()
+		return
+	_make_crunches()
+	var space = zone_node.get_world().direct_space_state
+	var seen = {}
+	for p in get_tree().get_nodes_in_group("player"):
+		if not is_instance_valid(p) or not p is Spatial or not p.get("in_zone"):
+			continue
+		var sm = p.get_node_or_null("sound_manager")
+		if sm == null:
+			continue
+		var on_snow = _on_snow(space, p.global_transform.origin)
+		for name in STEP_NODES:
+			var node = sm.get_node_or_null(name)
+			if node == null or not node is AudioStreamPlayer3D:
+				continue
+			seen[node] = true
+			if on_snow:
+				if not crunch_swapped.has(node):
+					crunch_swapped[node] = node.stream
+				# between steps, pick another crunch for the next one
+				if not node.playing:
+					var pick = crunch_streams[crunch_streams.size() - 1] if name == "step_fastrun" else crunch_streams[randi() % CRUNCH_VARIANTS]
+					node.stream = pick
+			elif crunch_swapped.has(node):
+				node.stream = crunch_swapped[node]
+				crunch_swapped.erase(node)
+	# players who left or went somewhere else: put their steps back
+	for node in crunch_swapped.keys():
+		if not seen.has(node):
+			if is_instance_valid(node):
+				node.stream = crunch_swapped[node]
+			crunch_swapped.erase(node)
+
+
+# standing on an upward surface of the main island that has snow (not a chalk canvas)
+func _on_snow(space, pos):
+	for i in range(0, canvas_spots.size() - 1, 2):
+		var c = canvas_spots[i]
+		if Vector2(pos.x - c.x, pos.z - c.z).length() < canvas_spots[i + 1] and abs(pos.y - c.y) < 3.0:
+			return false
+	if space == null:
+		return false
+	var hit = space.intersect_ray(pos + Vector3(0, 0.4, 0), pos - Vector3(0, 0.9, 0), [], 1)
+	if hit.empty() or hit.normal.y < 0.55:
+		return false
+	var lower = str(hit.collider.name).to_lower() if hit.collider != null else ""
+	return lower.find("water") == -1
+
+
+func _restore_steps():
+	for node in crunch_swapped.keys():
+		if is_instance_valid(node):
+			node.stream = crunch_swapped[node]
+	crunch_swapped = {}

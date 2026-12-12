@@ -1,3 +1,9 @@
+## 1.23.0
+- **Snow crunch footsteps.** While the snow blanket is on, footsteps crunch when you (or anyone near you) walk on snow on
+  the main island: a few different crunches, with a short, lighter one for sprinting. It uses the game's own step timing,
+  position and sound volume, and goes back to the normal footstep on the chalk canvases, on steep ground, indoors and
+  when the snow is turned off.
+
 ## 1.22.2
 - **Falling snow now shows in the game.** It looked for the camera in the wrong place (the game draws the world in its own
   viewport), so it never followed you.
