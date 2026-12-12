@@ -345,7 +345,8 @@ func _make_snow_far():
 func _follow_snow():
 	if snow_node == null or not is_instance_valid(snow_node):
 		return
-	var camera = get_viewport().get_camera()
+	# the game draws the world in its own Viewport (world.tscn), so ask that one for the camera, not ours
+	var camera = snow_node.get_viewport().get_camera()
 	if camera == null:
 		return
 	# moved only when the camera has gone a few meters: the flakes live in the world, and an emitter whose transform is
@@ -569,6 +570,13 @@ uniform float coverage = 0.5;
 uniform float lift = 0.025;
 uniform float wobble_speed = 0.0;
 uniform float wobble_amt = 0.0;
+// chalk canvases (center x, y, z, radius): no snow there, so the chalk on them shows and people can draw
+uniform vec4 canvas0 = vec4(0.0);
+uniform vec4 canvas1 = vec4(0.0);
+uniform vec4 canvas2 = vec4(0.0);
+uniform vec4 canvas3 = vec4(0.0);
+uniform vec4 canvas4 = vec4(0.0);
+uniform vec4 canvas5 = vec4(0.0);
 varying float up;
 varying vec3 wpos;
 
@@ -594,7 +602,15 @@ void vertex() {
 	wpos = (WORLD_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
+bool on_canvas(vec4 c) {
+	// the game's canvases are round (chalk_canvas.gd: circular = true, drawing radius = canvas_size)
+	return c.w > 0.0 && abs(wpos.y - c.y) < 3.0 && distance(wpos.xz, c.xz) < c.w;
+}
+
 void fragment() {
+	if (on_canvas(canvas0) || on_canvas(canvas1) || on_canvas(canvas2) || on_canvas(canvas3) || on_canvas(canvas4) || on_canvas(canvas5)) {
+		discard;
+	}
 	float edge = noise(wpos.xz * 0.6) * 0.22 + noise(wpos.xz * 2.7) * 0.1;
 	if (up < coverage + edge) {
 		discard;
@@ -626,6 +642,7 @@ func _snow_pass(wobble_speed = 0.0, wobble_amt = 0.0, coverage = 0.5):
 	m.set_shader_param("wobble_speed", wobble_speed)
 	m.set_shader_param("wobble_amt", wobble_amt)
 	m.set_shader_param("coverage", coverage)
+	_set_canvases(m)
 	res[key] = m
 	return m
 
@@ -664,7 +681,36 @@ func _snowy(m):
 	return copy
 
 
+# the chalk canvases of the main island (zone/chalk_zones): where they are and how big (canvas_size, plus a margin)
+var canvas_spots = []
+
+
+func _find_canvas_spots(zone):
+	canvas_spots = []
+	var zones = zone.find_node("chalk_zones", true, false)
+	if zones == null:
+		return
+	for c in zones.get_children():
+		if c is Spatial and c.get("canvas_size") != null:
+			var o = c.global_transform.origin
+			canvas_spots.append(Vector3(o.x, o.y, o.z))
+			canvas_spots.append(float(c.canvas_size) + 0.75)
+
+
+func _set_canvases(m):
+	for i in range(6):
+		var v = Plane(0, 0, 0, 0)
+		if i * 2 + 1 < canvas_spots.size():
+			var o = canvas_spots[i * 2]
+			v = Plane(o.x, o.y, o.z, canvas_spots[i * 2 + 1])
+		m.set_shader_param("canvas" + str(i), v)
+
+
 func _apply_cover(zone):
+	_find_canvas_spots(zone)
+	for key in res.keys():
+		if str(key).begins_with("snow_pass_"):
+			_set_canvases(res[key])
 	_cover_walk(zone, false)
 	if root != null and is_instance_valid(root):
 		_cover_walk(root, true)
@@ -693,11 +739,21 @@ func _cover_walk(start, deco):
 		elif node is MultiMeshInstance:
 			if node.material_override != null:
 				_cover_override(node)
-			elif node.multimesh != null and node.multimesh.mesh != null and node.multimesh.mesh.get_surface_count() == 1:
-				var copy = _snowy(node.multimesh.mesh.surface_get_material(0))
-				if copy != null:
-					cover_undo.append([node, "override", 0, null])
-					node.material_override = copy
+			elif node.multimesh != null and node.multimesh.mesh != null:
+				# Calico's GPU instancing draws the trees, logs, rocks, benches... as MultiMeshInstances whose mesh is
+				# a copy with the materials on its surfaces: give the MultiMesh a snowy copy of that mesh
+				var mesh = node.multimesh.mesh
+				var snowy_mesh = null
+				for i in range(mesh.get_surface_count()):
+					var copy = _snowy(mesh.surface_get_material(i))
+					if copy == null:
+						continue
+					if snowy_mesh == null:
+						snowy_mesh = mesh.duplicate()
+					snowy_mesh.surface_set_material(i, copy)
+				if snowy_mesh != null:
+					cover_undo.append([node.multimesh, "mesh", 0, mesh])
+					node.multimesh.mesh = snowy_mesh
 		for child in node.get_children():
 			stack.append(child)
 
@@ -738,6 +794,8 @@ func _remove_cover():
 			continue
 		if entry[1] == "surface":
 			node.set_surface_material(entry[2], entry[3])
+		elif entry[1] == "mesh":
+			node.mesh = entry[3]
 		else:
 			node.material_override = entry[3]
 	cover_undo = []

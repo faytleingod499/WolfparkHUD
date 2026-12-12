@@ -1,3 +1,10 @@
+## 1.22.2
+- **Falling snow now shows in the game.** It looked for the camera in the wrong place (the game draws the world in its own
+  viewport), so it never followed you.
+- **Snow on the tree tops with Calico.** Calico's GPU instancing draws the trees, logs, rocks and benches in batches; those
+  now get snow too.
+- **The chalk canvases stay clear of snow**, so the chalk shows and you can draw on them.
+
 ## 1.22.1
 - **Snowfall across the whole map.** Besides the close flakes around you, a wide layer of bigger flakes now falls across
   about 160 m around you, so it snows everywhere you look, out to the fog.
