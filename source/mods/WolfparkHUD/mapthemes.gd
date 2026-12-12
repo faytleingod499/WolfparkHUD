@@ -814,7 +814,7 @@ func _remove_cover():
 
 const STEP_NODES = ["step", "step_run", "step_fastrun"]
 const CRUNCH_RATE = 22050
-const CRUNCH_PITCH = 0.85 # Fayt: "a little more down" (about 3 semitones lower than made)
+const CRUNCH_PITCH = 0.55 # Fayt: "way lower, snow crunch is a deeper sound" (about 10 semitones below how it is made)
 const CRUNCH_VARIANTS = 6
 var crunch_streams = [] # AudioStreamRandomPitch around each made crunch
 var crunch_swapped = {} # step node -> its own stream, while it plays crunches
@@ -849,12 +849,20 @@ static func make_crunch(seed_value, duration, fast = false):
 		# now and then a sharp click, like a crystal breaking
 		if rng.randf() < 0.22 and start < n:
 			buf[start] += rng.randf_range(-1.0, 1.0) * amp * 1.6
-	# filters: cut the rumble below ~350 Hz and soften the very top
+	# the body: low, soft noise pressed down with the heel and eased off with the toe (the deep part of a snow step)
+	var body = 0.0
+	var body_a = 0.05
+	for i in range(n):
+		var t = float(i) / n
+		var shape = min(1.0, t / 0.06) * pow(max(0.0, 1.0 - t), 1.6)
+		body += body_a * (rng.randf_range(-1.0, 1.0) - body)
+		buf[i] += body * shape * (2.6 if not fast else 1.8)
+	# filters: keep the lows (cut only rumble below ~120 Hz) and soften the top
 	var hp_prev_in = 0.0
 	var hp_prev_out = 0.0
-	var hp_a = 0.91
+	var hp_a = 0.966
 	var lp = 0.0
-	var lp_a = 0.42
+	var lp_a = 0.3
 	var peak = 0.0001
 	for i in range(n):
 		var x = buf[i]
@@ -866,7 +874,7 @@ static func make_crunch(seed_value, duration, fast = false):
 		peak = max(peak, abs(lp))
 	# fade the last few milliseconds so it never clicks off
 	var fade = int(0.012 * CRUNCH_RATE)
-	var gain = 0.4 / peak
+	var gain = 0.28 / peak
 	var data = PoolByteArray()
 	data.resize(n * 2)
 	for i in range(n):
@@ -891,12 +899,12 @@ func _make_crunches():
 		return
 	for v in range(CRUNCH_VARIANTS):
 		var wrap = AudioStreamRandomPitch.new()
-		wrap.audio_stream = make_crunch(9101 + v * 77, 0.24 + 0.012 * v)
+		wrap.audio_stream = make_crunch(9101 + v * 77, 0.15 + 0.008 * v) # about 0.27-0.34 s once slowed
 		wrap.random_pitch = 1.15
 		crunch_streams.append(wrap)
 	# a shorter, lighter one for the sprint step
 	var fast = AudioStreamRandomPitch.new()
-	fast.audio_stream = make_crunch(5555, 0.11, true)
+	fast.audio_stream = make_crunch(5555, 0.068, true) # about 0.12 s once slowed
 	fast.random_pitch = 1.2
 	crunch_streams.append(fast)
 	res["crunch_streams"] = crunch_streams

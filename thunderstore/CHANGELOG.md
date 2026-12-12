@@ -1,3 +1,6 @@
+## 1.23.2
+- The snow crunch footsteps are much deeper: lower pitch and a soft, low "pressed snow" sound under the crackles.
+
 ## 1.23.1
 - The snow crunch footsteps are a little lower in pitch (deeper).
 
