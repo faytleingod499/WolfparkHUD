@@ -1,3 +1,6 @@
+## 1.23.1
+- The snow crunch footsteps are a little lower in pitch (deeper).
+
 ## 1.23.0
 - **Snow crunch footsteps.** While the snow blanket is on, footsteps crunch when you (or anyone near you) walk on snow on
   the main island: a few different crunches, with a short, lighter one for sprinting. It uses the game's own step timing,

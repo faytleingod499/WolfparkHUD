@@ -814,6 +814,7 @@ func _remove_cover():
 
 const STEP_NODES = ["step", "step_run", "step_fastrun"]
 const CRUNCH_RATE = 22050
+const CRUNCH_PITCH = 0.85 # Fayt: "a little more down" (about 3 semitones lower than made)
 const CRUNCH_VARIANTS = 6
 var crunch_streams = [] # AudioStreamRandomPitch around each made crunch
 var crunch_swapped = {} # step node -> its own stream, while it plays crunches
@@ -879,7 +880,7 @@ static func make_crunch(seed_value, duration, fast = false):
 		data[i * 2 + 1] = (s16 >> 8) & 0xFF
 	var sample = AudioStreamSample.new()
 	sample.format = AudioStreamSample.FORMAT_16_BITS
-	sample.mix_rate = CRUNCH_RATE
+	sample.mix_rate = int(CRUNCH_RATE * CRUNCH_PITCH) # played a bit slower than made: a deeper crunch
 	sample.stereo = false
 	sample.data = data
 	return sample
