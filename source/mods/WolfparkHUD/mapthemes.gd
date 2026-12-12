@@ -930,7 +930,7 @@ func _process_crunch(delta):
 			continue
 		var on_snow = _on_snow(space, p.global_transform.origin)
 		for name in STEP_NODES:
-			var node = sm.get_node_or_null(name)
+			var node = _step_node(sm, name)
 			if node == null or not node is AudioStreamPlayer3D:
 				continue
 			seen[node] = true
@@ -950,6 +950,18 @@ func _process_crunch(delta):
 			if is_instance_valid(node):
 				node.stream = crunch_swapped[node]
 			crunch_swapped.erase(node)
+
+
+# A player's step sound node. Calico's sound patch takes the sound nodes out of the sound_manager when the player is made
+# and keeps them in its own dictionary (calico_players), adding one back only while it plays, so look there too.
+func _step_node(sm, name):
+	var node = sm.get_node_or_null(name)
+	if node != null:
+		return node
+	var calico = sm.get("calico_players")
+	if calico is Dictionary and calico.has(name) and is_instance_valid(calico[name]):
+		return calico[name]
+	return null
 
 
 # standing on an upward surface of the main island that has snow (not a chalk canvas)

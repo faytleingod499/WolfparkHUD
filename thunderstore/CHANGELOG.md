@@ -1,3 +1,6 @@
+## 1.23.3
+- Fixed the snow crunch not playing with Calico installed (Calico keeps the step sounds outside the player while they are not playing).
+
 ## 1.23.2
 - The snow crunch footsteps are much deeper: lower pitch and a soft, low "pressed snow" sound under the crackles.
 
