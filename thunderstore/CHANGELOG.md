@@ -1,3 +1,9 @@
+## 1.23.6
+- Fixed the snow flickering in stripes when you're high up in the sky (the snow layer and the ground fought over which
+  one is in front far away).
+- Snowflakes are soft and round now, and the big distant flakes fade out when they drift close to the camera (they
+  looked like big white squares).
+
 ## 1.23.5
 - A softer snow crunch: smooth, low and gentle, without the sharp clicks.
 

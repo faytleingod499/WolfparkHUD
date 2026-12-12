@@ -298,12 +298,13 @@ func _make_snow():
 	p.scale_amount = 1.0
 	p.scale_amount_random = 0.6
 	var quad = QuadMesh.new()
-	quad.size = Vector2(0.09, 0.09)
+	quad.size = Vector2(0.11, 0.11)
 	var mat = SpatialMaterial.new()
 	mat.flags_unshaded = true
 	mat.flags_transparent = true
 	mat.params_billboard_mode = SpatialMaterial.BILLBOARD_PARTICLES
 	mat.albedo_color = Color(1, 1, 1, 0.85)
+	mat.albedo_texture = _flake_texture()
 	quad.material = mat
 	p.mesh = quad
 	res["snow_mesh"] = quad
@@ -312,6 +313,26 @@ func _make_snow():
 
 # far flakes: GPU particles (the game runs on GLES3) in a 160 m square around the camera, bigger so they still show
 # at a distance. They move with the camera in 20 m steps; the flakes themselves stay where they fall.
+# a soft round flake (made once): white, alpha falling off from the middle
+func _flake_texture():
+	if res.has("flake_texture"):
+		return res["flake_texture"]
+	var size = 16
+	var img = Image.new()
+	img.create(size, size, false, Image.FORMAT_RGBA8)
+	img.lock()
+	for y in range(size):
+		for x in range(size):
+			var d = Vector2(x + 0.5 - size / 2.0, y + 0.5 - size / 2.0).length() / (size / 2.0)
+			var a = clamp(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, min(1.0, a * 1.8)))
+	img.unlock()
+	var tex = ImageTexture.new()
+	tex.create_from_image(img, Texture.FLAG_FILTER)
+	res["flake_texture"] = tex
+	return tex
+
+
 func _make_snow_far():
 	var p = Particles.new()
 	p.name = "WolfparkSnowFar"
@@ -332,12 +353,18 @@ func _make_snow_far():
 	pm.scale_random = 0.5
 	p.process_material = pm
 	var quad = QuadMesh.new()
-	quad.size = Vector2(0.22, 0.22)
+	quad.size = Vector2(0.28, 0.28)
 	var mat = SpatialMaterial.new()
 	mat.flags_unshaded = true
 	mat.flags_transparent = true
 	mat.params_billboard_mode = SpatialMaterial.BILLBOARD_PARTICLES
 	mat.albedo_color = Color(1, 1, 1, 0.8)
+	mat.albedo_texture = _flake_texture()
+	# these big flakes are for the distance: fade them out when they drift close to the camera (they looked like
+	# big white squares right in front of it)
+	mat.distance_fade_mode = SpatialMaterial.DISTANCE_FADE_PIXEL_ALPHA
+	mat.distance_fade_min_distance = 5.0
+	mat.distance_fade_max_distance = 14.0
 	quad.material = mat
 	p.draw_pass_1 = quad
 	res["snow_far_mesh"] = quad
@@ -568,9 +595,10 @@ func _candycane(parts):
 
 const SNOW_SHADER = """
 shader_type spatial;
-render_mode diffuse_lambert, specular_disabled;
+render_mode diffuse_lambert, specular_disabled, skip_vertex_transform;
 uniform float coverage = 0.5;
-uniform float lift = 0.025;
+uniform float lift = 0.015;
+uniform float pull = 0.002;
 uniform float wobble_speed = 0.0;
 uniform float wobble_amt = 0.0;
 // chalk canvases (center x, y, z, radius): no snow there, so the chalk on them shows and people can draw
@@ -598,11 +626,17 @@ void vertex() {
 		VERTEX.z += sin(TIME * VERTEX.z * wobble_speed) * wobble_amt;
 	}
 	up = normalize((WORLD_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
-	// lift every vertex straight up by the same amount (in world meters), so neighbouring faces stay joined:
+	// lift every vertex straight up by the same small amount (in world meters), so neighbouring faces stay joined:
 	// object space up = transpose(R) * up / scale for a node with uniform scale
 	mat3 w = mat3(WORLD_MATRIX);
 	VERTEX += transpose(w) * vec3(0.0, lift, 0.0) / max(dot(w[0], w[0]), 0.0001);
 	wpos = (WORLD_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// then pull it towards the camera by a small share of its distance. The game's camera (near 0.05, far 8192) has
+	// little depth precision far away, so a fixed lift alone flickered in stripes when seen from high up; a share of
+	// the distance is millimetres up close and enough far away. (skip_vertex_transform: we do the view transform.)
+	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	VERTEX = view.xyz * (1.0 - pull);
+	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
 bool on_canvas(vec4 c) {
