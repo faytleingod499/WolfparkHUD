@@ -23,8 +23,10 @@ const COLOR_SLIDER_WIDTH = 150
 const COLOR_WHITE_END = 0.08 # the slider: white up to here, then the hues, then black from COLOR_BLACK_START
 const COLOR_BLACK_START = 0.92
 const DEFAULT_CHAT_COLOR = "87CEEB" # sky blue, what the server gives its messages unless the owner changed it
+const MapThemesScript = preload("res://mods/WolfparkHUD/mapthemes.gd")
 
 var steam = null
+var map_themes = null # seasonal map decorations from the server (mapthemes.gd)
 var layer
 var panel
 var grip
@@ -125,13 +127,16 @@ const ARG_HINTS = {
 	"chalkhistory": ["time like 2h or all (optional)", false],
 	"chalkrollback": ["player, time (2h, all), canvas (optional)", true],
 	"reloadplugins": ["plugin id (optional)", false],
+	"maptheme": ["off, winter, christmas or auto", false],
+	"mapadd": ["tree, smalltree, snowman, present or candycane, then size % (optional)", true],
+	"mapclear": ["type all to remove every decoration", true],
 	"joinmessage": ["new message (optional)", false],
 	"strikes": ["player (optional)", false],
 }
 # these change things for everyone, so they need a second click
-const CONFIRM_COMMANDS = ["exit", "shutdown", "clearchalk", "clearoutside", "chalkrollback", "reloadplugins", "ban", "say"]
+const CONFIRM_COMMANDS = ["exit", "shutdown", "clearchalk", "clearoutside", "chalkrollback", "reloadplugins", "ban", "say", "maptheme", "mapclear"]
 # not shown: !help is what fills the list, the other two are used by the Chalk menu
-const HIDDEN_COMMANDS = ["help", "chalkowners", "chalkbrowse", "chalkchanges", "catchcoins", "wphud", "banlist", "banreason"]
+const HIDDEN_COMMANDS = ["help", "chalkowners", "chalkbrowse", "chalkchanges", "catchcoins", "wphud", "banlist", "banreason", "wpmap"]
 var help_open = false
 var help_commands = [] # [command, description]
 var help_signature = ""
@@ -237,6 +242,10 @@ func _ready():
 	if Engine.has_singleton("Steam"):
 		steam = Engine.get_singleton("Steam")
 	_build_ui()
+	map_themes = MapThemesScript.new()
+	map_themes.name = "MapThemes"
+	map_themes.hud = self
+	add_child(map_themes)
 	_load_config()
 	compact_button.rect_position = panel.rect_position
 	_sync_color_slider()
@@ -988,8 +997,11 @@ func _on_chat_update():
 	if net == null:
 		return
 	var lines = net.GAMECHAT_COLLECTIONS
-	var changed = _capture_help(lines)
-	if not changed and _capture_bans(lines):
+	# the map themes' lines first (they can come at any time), then the answers the HUD is waiting for
+	var changed = map_themes != null and map_themes.capture(lines)
+	if _capture_help(lines):
+		changed = true
+	elif _capture_bans(lines):
 		changed = true
 	var wrap = _wrap_color()
 	if wrap == "":

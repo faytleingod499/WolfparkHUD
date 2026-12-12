@@ -2,7 +2,7 @@
 
 The player panel for **Ether's Wolf Park**.
 
-*This mod was created with the assistance of AI.*
+*This mod was coded with AI.*
 
 It adds a small panel at the top left with:
 
@@ -32,6 +32,16 @@ picked canvas), **Share** (pick a player to offer a copy to) and **Delete**. Loa
 an existing save ask for a second click ("Sure?"). Admins also get a **Clear** button next to the canvas
 numbers that wipes the picked canvas for everyone (second click to confirm). When someone shares a save with you, **Accept** and
 **Decline** appear in the menu. Click a save's name to put it in the name box.
+
+## Seasonal map decorations
+
+When the server turns on a seasonal theme, you see its decorations on the main island: Christmas trees with
+ornaments and a star, snowmen, presents and candy canes, with gentle snowfall. Only players with this mod see them;
+they're decorations only (you can walk through them) and they go away when the theme is turned off.
+
+Admins place them with commands from the **?** list: **!maptheme** (off, winter, christmas or auto by date),
+**!mapadd** tree, smalltree, snowman, present or candycane (put in front of you, with an optional size like 150),
+**!mapremove** (the nearest one), **!mapundo**, **!maplist** and **!mapclear all**. This needs the server's Map Themes plugin.
 
 ## For admins
 

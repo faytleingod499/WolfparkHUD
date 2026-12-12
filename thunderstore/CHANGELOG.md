@@ -1,3 +1,10 @@
+## 1.21.0
+- **Seasonal map decorations.** On a server with the Map Themes plugin, a seasonal theme shows decorations on the main
+  island: Christmas trees, snowmen, presents and candy canes, plus gentle snowfall. Only players with this mod see them;
+  they're decorations only and have no collision. Admins place them with !mapadd and switch themes with !maptheme
+  (both in the ? list, with hints). The server sends them straight to each player, so nothing extra goes into the
+  Steam lobby data.
+
 ## 1.20.1
 - **Recent changes: type the time.** The five time buttons are replaced by a small box: type 5m, 2h, 1d (minutes, hours, days) or
   "all" (everything the server remembers, 48 hours) and press Enter or Show. It starts at 1h; anything that is not a time is put back.
