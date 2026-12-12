@@ -33,6 +33,7 @@ var snow = false # snowfall
 var cover = false # the snow blanket on every surface that faces up
 var items = [] # [kind, Vector3, rotation degrees, size percent]
 var dirty = false
+var local_off = false # this player turned the weather/theme off with the cloud button (saved by main.gd)
 
 var root = null # Spatial under the main zone holding the decorations
 var snow_node = null # close flakes around the camera
@@ -182,8 +183,15 @@ static func parse_items(text):
 
 # --- in the world ---
 
+func set_local_off(off):
+	if local_off == off:
+		return
+	local_off = off
+	dirty = true
+
+
 func _physics_process(_delta):
-	var want = map_on and theme != 0
+	var want = map_on and theme != 0 and not local_off
 	var zone = _zone() if want else null
 	if zone == null:
 		if root != null or snow_node != null:
@@ -942,7 +950,7 @@ func _process_crunch(delta):
 	if crunch_timer < 0.1:
 		return
 	crunch_timer = 0.0
-	var want = cover and map_on and theme != 0 and zone_node != null and is_instance_valid(zone_node) and zone_node.is_inside_tree() and zone_node.visible
+	var want = cover and map_on and theme != 0 and not local_off and zone_node != null and is_instance_valid(zone_node) and zone_node.is_inside_tree() and zone_node.visible
 	if not want:
 		_restore_steps()
 		return

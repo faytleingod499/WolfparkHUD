@@ -38,7 +38,8 @@ numbers that wipes the picked canvas for everyone (second click to confirm). Whe
 When the server turns on a seasonal theme, you see its decorations on the main island: Christmas trees with
 ornaments and a star, snowmen, presents and candy canes, with gentle snowfall. Only players with this mod see them;
 they're decorations only (you can walk through them) and they go away when the theme is turned off. In winter and Christmas the
-whole island can be covered in snow too (ground, roofs, tree tops), with the water left open, and footsteps crunch in the snow.
+whole island can be covered in snow too (ground, roofs, tree tops), with the water left open, and footsteps crunch in the snow. If your game runs slowly, click the little **cloud** button in the panel to turn the weather/theme off for
+yourself (click again to turn it back on).
 
 Admins place them with commands from the **?** list: **!maptheme** (off, winter, christmas or auto by date),
 **!mapadd** tree, smalltree, snowman, present or candycane (put in front of you, with an optional size like 150),

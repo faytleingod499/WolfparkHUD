@@ -1,3 +1,9 @@
+## 1.24.0
+- **Cloud button: turn the weather/theme off or on.** While the server has a seasonal theme on, a small cloud shows next to
+  the color button. Click it to turn off the snow, falling snow, decorations and snow crunch for you only (handy if your
+  game runs slowly with all the particles); click again to bring them back. Everyone else still sees them, and your
+  choice is remembered.
+
 ## 1.23.6
 - Fixed the snow flickering in stripes when you're high up in the sky (the snow layer and the ground fought over which
   one is in front far away).

@@ -204,6 +204,8 @@ var compact_button
 var chat_custom = ""
 var color_open = false
 var color_button
+var weather_button # the cloud: turns the server's weather/theme (snow, particles, decorations) off or on for this player, e.g. on slow computers
+var weather_tip = null
 var color_box
 var color_slider
 var color_reset
@@ -355,6 +357,16 @@ func _build_ui():
 	_glass_button(color_button)
 	info.add_child(color_button)
 	_add_tooltip(color_button, "Message colour", "The colour of server messages in your chat")
+
+	weather_button = Button.new()
+	weather_button.focus_mode = Control.FOCUS_NONE
+	weather_button.rect_min_size = Vector2(24, 20)
+	weather_button.visible = false
+	weather_button.connect("pressed", self, "_on_weather_toggle")
+	weather_button.connect("draw", self, "_draw_cloud")
+	_glass_button(weather_button)
+	info.add_child(weather_button)
+	weather_tip = _add_tooltip(weather_button, "Turn off weather/theme.", "Hides the snow, falling snow and decorations for you only, which helps if your game runs slowly. Everyone else still sees them.")
 
 	title_label = Label.new()
 	title_label.visible = false
@@ -1108,6 +1120,10 @@ func _refresh():
 	title_label.add_color_override("font_color", title_color)
 	admin_button.visible = is_admin
 	help_button.visible = true
+	# the cloud only shows while the server has a weather/theme on
+	var themed = map_themes != null and map_themes.map_on and map_themes.theme != 0
+	if weather_button.visible != themed:
+		weather_button.visible = themed
 	if help_open:
 		_refresh_help_buttons(OS.get_ticks_msec())
 	if help_capturing and OS.get_ticks_msec() > help_wait_until:
@@ -1238,6 +1254,7 @@ func _add_tooltip(control, header, body):
 	tip.body = body
 	tip.mouse_filter = Control.MOUSE_FILTER_PASS
 	control.add_child(tip)
+	return tip
 
 
 func _on_board():
@@ -3254,6 +3271,44 @@ func _on_color_reset():
 	_save_config()
 
 
+func _on_weather_toggle():
+	if map_themes == null:
+		return
+	map_themes.set_local_off(not map_themes.local_off)
+	_update_weather_button()
+	_save_config()
+
+
+func _update_weather_button():
+	var off = map_themes != null and map_themes.local_off
+	if weather_tip != null:
+		weather_tip.header = "[color=#6a4420]" + ("Turn on weather/theme." if off else "Turn off weather/theme.") + "[/color]"
+		weather_tip.body = "Hides the snow, falling snow and decorations for you only, which helps if your game runs slowly. Everyone else still sees them."
+	elif weather_button != null:
+		weather_button.hint_tooltip = "Turn on weather/theme." if off else "Turn off weather/theme."
+	if weather_button != null:
+		weather_button.update()
+
+
+# a little cloud; crossed out and dimmed while the weather/theme is off for this player
+func _draw_cloud():
+	var b = weather_button
+	var off = map_themes != null and map_themes.local_off
+	var o = b.rect_size / 2.0 + Vector2(0, 1)
+	var fill = Color(0.85, 1.0, 1.0, 0.35 if off else 0.95)
+	var edge = Color(0.55, 1.0, 1.0, 0.5 if off else 1.0)
+	# three puffs on a flat base
+	var puffs = [[Vector2(-4.5, 1.0), 3.6], [Vector2(0.5, -1.8), 4.6], [Vector2(5.0, 1.2), 3.3]]
+	for puff in puffs:
+		b.draw_circle(o + puff[0], puff[1] + 0.8, edge)
+	b.draw_rect(Rect2(o + Vector2(-8.3, 0.8), Vector2(16.6, 4.6)), edge)
+	for puff in puffs:
+		b.draw_circle(o + puff[0], puff[1], fill)
+	b.draw_rect(Rect2(o + Vector2(-7.5, 1.2), Vector2(15.0, 3.4)), fill)
+	if off:
+		b.draw_line(o + Vector2(-8, 6), o + Vector2(8, -7), Color(1.0, 0.45, 0.45, 0.95), 1.6, true)
+
+
 # a round swatch of the colour in use
 func _draw_color_swatch():
 	var b = color_button
@@ -3308,6 +3363,9 @@ func _load_config():
 	if typeof(data) == TYPE_DICTIONARY and data.has("chat_custom"):
 		var saved = str(data["chat_custom"]).replace("#", "")
 		chat_custom = saved.to_upper() if saved.length() == 6 and saved.is_valid_hex_number() else ""
+	if typeof(data) == TYPE_DICTIONARY and data.has("weather_off") and map_themes != null:
+		map_themes.set_local_off(bool(data["weather_off"]))
+	_update_weather_button()
 
 
 func _save_config():
@@ -3315,5 +3373,6 @@ func _save_config():
 	if file.open(CONFIG_PATH, File.WRITE) != OK:
 		return
 	file.store_string(to_json({"x": panel.rect_position.x, "y": panel.rect_position.y, "prev_title": prev_title,
-		"collapsed": collapsed, "chat_custom": chat_custom, "saves_open": chalk_saves_open}))
+		"collapsed": collapsed, "chat_custom": chat_custom, "saves_open": chalk_saves_open,
+		"weather_off": map_themes != null and map_themes.local_off}))
 	file.close()
