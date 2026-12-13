@@ -1,3 +1,6 @@
+## 1.24.1
+- The candy canes are one smooth piece now: the curve of the hook no longer looks broken, and the red and white stripes spiral smoothly round it.
+
 ## 1.24.0
 - **Cloud button: turn the weather/theme off or on.** While the server has a seasonal theme on, a small cloud shows next to
   the color button. Click it to turn off the snow, falling snow, decorations and snow crunch for you only (handy if your

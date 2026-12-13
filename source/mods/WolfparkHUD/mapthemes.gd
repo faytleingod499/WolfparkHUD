@@ -419,6 +419,14 @@ func _mat(key):
 	if res.has("m_" + key):
 		return res["m_" + key]
 	var m = null
+	if key == "cane":
+		var shader = Shader.new()
+		shader.code = CANE_SHADER
+		res["cane_shader"] = shader
+		m = ShaderMaterial.new()
+		m.shader = shader
+		res["m_cane"] = m
+		return m
 	match key:
 		"green": m = load("res://Assets/Materials/dark_green.tres")
 		"trunk": m = load("res://Assets/Materials/dark_brown_alt.tres")
@@ -576,22 +584,93 @@ func _present(parts, variant):
 		_add(parts, ribbon, _box(Vector3(0.2, 0.09, 0.09)), Transform(basis, Vector3(side * 0.09, 0.6, 0)))
 
 
-# a candy cane about 1.4 m at 100 %: red and white bands, the hook bending towards +X
+# a candy cane about 1.4 m at 100 %: one continuous tube up the shaft and round the hook (towards +X), with red and
+# white stripes spiralling round it. (It used to be short separate cylinders: they overlapped at the joints of the
+# hook and flickered there, so the curve looked broken.)
 func _candycane(parts):
-	var band = 0.13
 	var r = 0.055
-	var y = 0.0
-	var i = 0
-	while y < 1.1:
-		_add(parts, "red" if i % 2 == 0 else "cane_white", _cyl(r, r, band, 10), _at(0, y + band / 2.0, 0))
-		y += band
-		i += 1
+	var shaft = 1.1
 	var bend = 0.17
-	for k in range(7):
-		var a = PI * (k + 0.5) / 7.0
-		var basis = Basis(Vector3(0, 0, 1), -a)
-		var center = Vector3(bend - cos(a) * bend, y + sin(a) * bend, 0)
-		_add(parts, "red" if (i + k) % 2 == 0 else "cane_white", _cyl(r, r, band * 0.95, 10), Transform(basis, center))
+	var sides = 14
+	var step = 0.035
+	# the path: points and their direction, up the shaft then over the hook
+	var points = []
+	var dirs = []
+	var y = 0.0
+	while y < shaft:
+		points.append(Vector3(0, y, 0))
+		dirs.append(Vector3.UP)
+		y += step
+	var arc_steps = int(ceil(PI * bend / step))
+	for k in range(arc_steps + 1):
+		var a = PI * k / arc_steps
+		points.append(Vector3(bend - cos(a) * bend, shaft + sin(a) * bend, 0))
+		dirs.append(Vector3(sin(a), cos(a), 0))
+	# a ring of the tube round each point; the path is flat in the XY plane, so Z is always across it
+	var rings = []
+	var along = [] # distance along the path, for the stripes
+	var dist = 0.0
+	for k in range(points.size()):
+		if k > 0:
+			dist += points[k].distance_to(points[k - 1])
+		var t = dirs[k]
+		var side = t.cross(Vector3(0, 0, 1)).normalized()
+		var ring = []
+		for j in range(sides):
+			var ang = TAU * j / sides
+			ring.append(points[k] + (side * cos(ang) + Vector3(0, 0, 1) * sin(ang)) * r)
+		rings.append(ring)
+		along.append(dist)
+	# the stripes are painted by the "cane" shader from the UVs: u goes once round the tube, v is meters along it
+	for k in range(rings.size() - 1):
+		for j in range(sides):
+			var j2 = (j + 1) % sides
+			var u1 = float(j) / sides
+			var u2 = float(j + 1) / sides
+			_tri(parts, "cane", [rings[k][j], rings[k + 1][j], rings[k + 1][j2]],
+				[Vector2(u1, along[k]), Vector2(u1, along[k + 1]), Vector2(u2, along[k + 1])])
+			_tri(parts, "cane", [rings[k][j], rings[k + 1][j2], rings[k][j2]],
+				[Vector2(u1, along[k]), Vector2(u2, along[k + 1]), Vector2(u2, along[k])])
+	# close both ends (all red: the uv points at a red part of a stripe)
+	var last = rings.size() - 1
+	var red = Vector2(0.0, 0.02)
+	for j in range(sides):
+		var j2 = (j + 1) % sides
+		_tri(parts, "cane", [points[0], rings[0][j], rings[0][j2]], [red, red, red])
+		_tri(parts, "cane", [points[last], rings[last][j2], rings[last][j]], [red, red, red])
+
+
+func _tri(parts, mat_key, verts, uvs):
+	if not parts.has(mat_key):
+		var st = SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		parts[mat_key] = st
+	var st = parts[mat_key]
+	for i in range(3):
+		st.add_uv(uvs[i])
+		st.add_vertex(verts[i])
+
+
+# red and white stripes spiralling round the candy cane, smooth at any distance; both colors glow a little at night
+const CANE_SHADER = """
+shader_type spatial;
+render_mode diffuse_lambert, specular_disabled;
+uniform vec4 red : hint_color = vec4(0.8, 0.07, 0.09, 1.0);
+uniform vec4 white : hint_color = vec4(0.98, 0.97, 0.95, 1.0);
+uniform float stripes = 5.5; // red-and-white pairs per meter
+uniform float glow = 0.18;
+
+void fragment() {
+	float x = UV.y * stripes + UV.x;
+	float f = fract(x);
+	float w = max(fwidth(x), 0.001);
+	float r = smoothstep(0.5 - w, 0.5 + w, f) * (1.0 - smoothstep(1.0 - w, 1.0, f));
+	vec3 col = mix(white.rgb, red.rgb, r);
+	ALBEDO = col;
+	EMISSION = col * glow;
+	ROUGHNESS = 1.0;
+}
+"""
 
 
 # --- the snow blanket ---
