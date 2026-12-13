@@ -646,7 +646,9 @@ func _tri(parts, mat_key, verts, uvs):
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		parts[mat_key] = st
 	var st = parts[mat_key]
-	for i in range(3):
+	# Godot's front faces are clockwise as seen from outside; the order below was the other way round in 1.24.1, which
+	# showed the inside of the cane (a hollow, concave look). tests/c_cane.gd checks every face points outwards.
+	for i in [0, 2, 1]:
 		st.add_uv(uvs[i])
 		st.add_vertex(verts[i])
 

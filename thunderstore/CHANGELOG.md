@@ -1,3 +1,6 @@
+## 1.24.2
+- Fixed the candy canes showing their inside (they looked hollow, like a concave tube, from every angle).
+
 ## 1.24.1
 - The candy canes are one smooth piece now: the curve of the hook no longer looks broken, and the red and white stripes spiral smoothly round it.
 
