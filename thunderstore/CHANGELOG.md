@@ -1,3 +1,6 @@
+## 1.25.1
+- Fireworks effects are read as on/off boxes, so effects added in later versions can't turn every effect on in this one. Effects this version doesn't know are kept when a launcher is saved from it.
+
 ## 1.25.0
 - Fireworks. Admins place launchers with `!mapadd launcher` (they show in every theme). Stand next to one and press **L** to set it up: shape (peony, ring, willow, palm, heart, star, crossette), color with a slider (white at the left end), two colors / rainbow / random, height, burst size, sparks, burst time, rockets at once and their spread, volleys and the time between them, the start delay in shows, and effects (crackle, glitter trail, strobe, flash, whistle, falling glitter). A preview window keeps firing it as you change things. **Save** or **Save and fire**.
 - `!fireworks` starts a show from every launcher that joins shows (`!fireworks stop` ends it), `!fwfire <id>` fires one, and players can buy a show with wolf coins in the shop.

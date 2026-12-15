@@ -18,7 +18,7 @@ const FIELDS = [
 	["color", 0, 1000, 560],
 	["colormode", 0, 3, 0],
 	["color2", 0, 1000, 120],
-	["effects", 0, 63, 8],
+	["effects", 0, 65535, 8], # checkboxes, one bit each (see EFFECT_BITS)
 	["rockets", 1, 8, 1],
 	["spread", 0, 45, 10],
 	["repeats", 1, 60, 5],
@@ -54,6 +54,9 @@ const FX_WHISTLE = 16
 const FX_GLITTER = 32
 const FX_NAMES = [[FX_CRACKLE, "Crackle"], [FX_TRAIL, "Glitter trail"], [FX_STROBE, "Strobe"], [FX_FLASH, "Flash"],
 	[FX_WHISTLE, "Whistle"], [FX_GLITTER, "Falling glitter"]]
+# The effects number is read as checkboxes, never clamped: clamping a number with a newer effect's bit in it would turn
+# every effect on. Bits this HUD doesn't know are kept (so saving from here doesn't wipe a newer effect) and ignored.
+const EFFECT_BITS = 0xFFFF
 const WHITE_END = 60 # color slider values below this are white
 
 const CLIMB_SPEED = 24.0 # meters a second, on average
@@ -100,7 +103,11 @@ static func parse_settings(text):
 	for i in range(FIELDS.size()):
 		var f = FIELDS[i]
 		if i < parts.size() and parts[i].is_valid_integer():
-			s.append(int(clamp(int(parts[i]), f[1], f[2])))
+			var v = int(parts[i])
+			if i == F_EFFECTS:
+				s.append(v & EFFECT_BITS if v >= 0 else f[3])
+			else:
+				s.append(int(clamp(v, f[1], f[2])))
 		else:
 			s.append(f[3])
 	return s
