@@ -159,6 +159,8 @@ func _take_line(body):
 	if count < 1 or count > 40 or part < 1 or part > count:
 		return
 	if rev == revision and pending_rev == -1:
+		if part == 1:
+			print("[WolfparkHUD] map list %d again: already have it (%d items, %d launchers)" % [rev, items.size(), _count_launchers()])
 		return # already have it
 	if rev != pending_rev:
 		pending_rev = rev
@@ -179,8 +181,12 @@ func _take_line(body):
 	# 0 nothing, 1 snowfall, 2 snowfall and the snow blanket
 	snow = int(parts[5]) >= 1
 	cover = int(parts[5]) >= 2
-	items = parse_items(PoolStringArray(all).join(";"))
+	var text = PoolStringArray(all).join(";")
+	items = parse_items(text)
 	dirty = true
+	# a short note in the game log, so a missing decoration can be traced (release builds log no script errors)
+	print("[WolfparkHUD] map list %d: %d parts, %d chars, theme %d, snow %d, %d items, %d launchers (%d launcher entries sent)" % [
+		rev, pending_count, text.length(), theme, int(parts[5]), items.size(), _count_launchers(), text.count(";5,") + (1 if text.begins_with("5,") else 0)])
 
 
 static func parse_items(text):
@@ -224,6 +230,14 @@ func set_local_off(off):
 
 
 # --- fireworks launchers ---
+
+func _count_launchers():
+	var n = 0
+	for item in items:
+		if item[0] == KIND_LAUNCHER:
+			n += 1
+	return n
+
 
 func has_launchers():
 	for item in items:
@@ -338,6 +352,10 @@ func _build(zone):
 			shadow.scale = Vector3.ONE * _shadow_size(kind)
 			shadow.translation = Vector3(0, 0.05, 0)
 			node.add_child(shadow)
+	var built_launchers = []
+	for id in launcher_tops.keys():
+		built_launchers.append("%d at %s" % [id, str(launcher_tops[id])])
+	print("[WolfparkHUD] map built in %s: %d nodes, theme shown %s, launchers: %s" % [zone.get_path(), root.get_child_count(), str(shown), PoolStringArray(built_launchers).join(", ") if not built_launchers.empty() else "none"])
 	if snow and shown:
 		snow_node = _make_snow()
 		snow_far = _make_snow_far()
