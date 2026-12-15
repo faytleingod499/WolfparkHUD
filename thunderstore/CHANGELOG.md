@@ -1,3 +1,9 @@
+## 1.25.0
+- Fireworks. Admins place launchers with `!mapadd launcher` (they show in every theme). Stand next to one and press **L** to set it up: shape (peony, ring, willow, palm, heart, star, crossette), color with a slider (white at the left end), two colors / rainbow / random, height, burst size, sparks, burst time, rockets at once and their spread, volleys and the time between them, the start delay in shows, and effects (crackle, glitter trail, strobe, flash, whistle, falling glitter). A preview window keeps firing it as you change things. **Save** or **Save and fire**.
+- `!fireworks` starts a show from every launcher that joins shows (`!fireworks stop` ends it), `!fwfire <id>` fires one, and players can buy a show with wolf coins in the shop.
+- Everyone with the HUD sees the same rockets at the same moment; sounds are made in the game, and the boom arrives after the flash, as far away as it is.
+- The cloud button also turns fireworks off for you.
+
 ## 1.24.2
 - Fixed the candy canes showing their inside (they looked hollow, like a concave tube, from every angle).
 

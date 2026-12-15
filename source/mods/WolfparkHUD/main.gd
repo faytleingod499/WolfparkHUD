@@ -24,8 +24,10 @@ const COLOR_WHITE_END = 0.08 # the slider: white up to here, then the hues, then
 const COLOR_BLACK_START = 0.92
 const DEFAULT_CHAT_COLOR = "87CEEB" # sky blue, what the server gives its messages unless the owner changed it
 const MapThemesScript = preload("res://mods/WolfparkHUD/mapthemes.gd")
+const LauncherMenuScript = preload("res://mods/WolfparkHUD/launcher_menu.gd")
 
 var steam = null
+var launcher_menu = null # the admin menu for a fireworks launcher (launcher_menu.gd)
 var map_themes = null # seasonal map decorations from the server (mapthemes.gd)
 var layer
 var panel
@@ -128,8 +130,10 @@ const ARG_HINTS = {
 	"chalkrollback": ["player, time (2h, all), canvas (optional)", true],
 	"reloadplugins": ["plugin id (optional)", false],
 	"maptheme": ["off, winter, christmas or auto", false],
-	"mapadd": ["tree, smalltree, snowman, present or candycane, then size % (optional)", true],
-	"mapclear": ["type all to remove every decoration", true],
+	"mapadd": ["tree, smalltree, snowman, present, candycane or launcher, then size % (optional)", true],
+	"mapclear": ["all for the theme's decorations, launchers for the launchers", true],
+	"fwfire": ["launcher id", true],
+	"fireworks": ["stop (optional)", false],
 	"mapsnow": ["on or off", false],
 	"joinmessage": ["new message (optional)", false],
 	"strikes": ["player (optional)", false],
@@ -137,7 +141,7 @@ const ARG_HINTS = {
 # these change things for everyone, so they need a second click
 const CONFIRM_COMMANDS = ["exit", "shutdown", "clearchalk", "clearoutside", "chalkrollback", "reloadplugins", "ban", "say", "maptheme", "mapclear"]
 # not shown: !help is what fills the list, the other two are used by the Chalk menu
-const HIDDEN_COMMANDS = ["help", "chalkowners", "chalkbrowse", "chalkchanges", "catchcoins", "wphud", "banlist", "banreason", "wpmap"]
+const HIDDEN_COMMANDS = ["help", "chalkowners", "chalkbrowse", "chalkchanges", "catchcoins", "wphud", "banlist", "banreason", "wpmap", "fwset"]
 var help_open = false
 var help_commands = [] # [command, description]
 var help_signature = ""
@@ -249,6 +253,10 @@ func _ready():
 	map_themes.name = "MapThemes"
 	map_themes.hud = self
 	add_child(map_themes)
+	launcher_menu = LauncherMenuScript.new()
+	launcher_menu.name = "LauncherMenu"
+	launcher_menu.hud = self
+	add_child(launcher_menu)
 	_load_config()
 	compact_button.rect_position = panel.rect_position
 	_sync_color_slider()

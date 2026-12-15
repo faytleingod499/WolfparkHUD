@@ -8,6 +8,9 @@ extends Node
 # quiet on the server) and it answers with chat lines sent only to us, which are taken out of the chat before anyone sees
 # them:  wpm:<revision>:<part>:<parts>:<theme>:<snow>:<items>   items = kind,x,y,z,rotation,size;...
 # (x y z in tenths of a meter, rotation in degrees, size in percent). Nothing goes into the Steam lobby data per player.
+# Fireworks launchers are kind 5 with two more fields, ,id,settings (settings = numbers joined by '.', which older HUDs
+# can't read and so skip), and are shown whatever the theme. Fireworks shows come as wpk: lines (fireworks.gd); the hello
+# says "!wpmap <revision> 2" so the server knows this HUD takes them.
 
 const HELLO_DELAY_MS = 3000
 const HELLO_EVERY_MS = 300000
@@ -17,6 +20,11 @@ const KIND_TREE = 1
 const KIND_SNOWMAN = 2
 const KIND_PRESENT = 3
 const KIND_CANDYCANE = 4
+const KIND_LAUNCHER = 5
+const LAUNCHER_TOP = 0.95 # where the rockets leave the launcher, at 100 %
+const LAUNCHER_REACH = 2.6 # how near an admin must stand to open a launcher's menu
+const MAP_PROTOCOL = 2 # 2: knows fireworks
+const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const GROUND_MASK = 1 # the map's own collision layer (players are on 8)
 
 var hud = null # the main WolfparkHUD node: active, steam, _send_hidden
@@ -31,7 +39,7 @@ var pending_since = 0
 var theme = 0 # 0 off, 1 winter, 2 christmas
 var snow = false # snowfall
 var cover = false # the snow blanket on every surface that faces up
-var items = [] # [kind, Vector3, rotation degrees, size percent]
+var items = [] # [kind, Vector3, rotation degrees, size percent] and for launchers also [id, settings]
 var dirty = false
 var local_off = false # this player turned the weather/theme off with the cloud button (saved by main.gd)
 
@@ -42,6 +50,15 @@ var snow_moved_once = false
 var zone_node = null
 var res = {} # meshes and materials made here, freed with this node
 var poll_timer = 0.0
+var fireworks = null # the fireworks engine (fireworks.gd)
+var launcher_tops = {} # launcher id -> where its rockets leave, from the ground found when it was built
+
+
+func _ready():
+	fireworks = FireworksScript.new()
+	fireworks.name = "Fireworks"
+	fireworks.map = self
+	add_child(fireworks)
 
 
 func _exit_tree():
@@ -79,7 +96,7 @@ func _poll():
 		revision = 0
 		hello_at = now
 	if now >= hello_at:
-		if hud._send_hidden("!wpmap " + str(revision)):
+		if hud._send_hidden("!wpmap " + str(revision) + " " + str(MAP_PROTOCOL)):
 			hello_at = now + HELLO_EVERY_MS
 		else:
 			hello_at = now + 3000
@@ -101,6 +118,8 @@ func _forget():
 	cover = false
 	items = []
 	dirty = true
+	if fireworks != null:
+		fireworks.stop_all()
 
 
 # --- the chat lines ---
@@ -118,6 +137,11 @@ func capture(lines):
 				lines.remove(i)
 				took = true
 				_take_line(body)
+			elif body.begins_with("wpk:"):
+				lines.remove(i)
+				took = true
+				if fireworks != null and not local_off:
+					fireworks.take_show(body)
 		i -= 1
 	return took
 
@@ -165,17 +189,24 @@ static func parse_items(text):
 		var f = entry.split(",")
 		if f.size() < 6:
 			continue
+		var launcher = f[0] == str(KIND_LAUNCHER)
+		if launcher and f.size() < 8:
+			continue
 		var ok = true
-		for v in f:
-			if not v.is_valid_integer():
+		for k in range(7 if launcher else f.size()):
+			if not f[k].is_valid_integer():
 				ok = false
 		if not ok:
 			continue
 		var kind = int(f[0])
-		if kind < KIND_TREE or kind > KIND_CANDYCANE:
+		if kind < KIND_TREE or kind > KIND_LAUNCHER:
 			continue
 		var pos = Vector3(int(f[1]), int(f[2]), int(f[3])) / 10.0
-		list.append([kind, pos, int(f[4]) % 360, int(clamp(int(f[5]), 25, 300))])
+		var item = [kind, pos, int(f[4]) % 360, int(clamp(int(f[5]), 25, 300))]
+		if launcher:
+			item.append(int(f[6]))
+			item.append(FireworksScript.parse_settings(f[7]))
+		list.append(item)
 		if list.size() >= MAX_ITEMS:
 			break
 	return list
@@ -188,10 +219,51 @@ func set_local_off(off):
 		return
 	local_off = off
 	dirty = true
+	if off and fireworks != null:
+		fireworks.stop_all()
+
+
+# --- fireworks launchers ---
+
+func has_launchers():
+	for item in items:
+		if item[0] == KIND_LAUNCHER:
+			return true
+	return false
+
+
+func launcher(id):
+	for item in items:
+		if item[0] == KIND_LAUNCHER and item[4] == id:
+			return item
+	return null
+
+
+func launcher_top(id):
+	if launcher_tops.has(id):
+		return launcher_tops[id]
+	var item = launcher(id)
+	if item == null:
+		return Vector3.ZERO
+	return item[1] + Vector3(0, LAUNCHER_TOP * item[3] / 100.0, 0)
+
+
+# the launcher an admin standing here can set up, or null
+func nearest_launcher(pos):
+	var best = null
+	var best_d = LAUNCHER_REACH
+	for item in items:
+		if item[0] != KIND_LAUNCHER:
+			continue
+		var d = Vector2(item[1].x - pos.x, item[1].z - pos.z).length()
+		if d <= best_d * max(1.0, item[3] / 100.0) and abs(item[1].y - pos.y) < 4.0:
+			best = item
+			best_d = d
+	return best
 
 
 func _physics_process(_delta):
-	var want = map_on and theme != 0 and not local_off
+	var want = map_on and ((theme != 0 and not local_off) or has_launchers())
 	var zone = _zone() if want else null
 	if zone == null:
 		if root != null or snow_node != null:
@@ -201,7 +273,7 @@ func _physics_process(_delta):
 		dirty = false
 		_build(zone)
 	_follow_snow()
-	if cover:
+	if cover and _theme_shown():
 		_winter_sky(true)
 
 
@@ -234,6 +306,11 @@ func _clear():
 	snow_far = null
 
 
+# the theme itself (decorations, snow) is shown; launchers are shown either way
+func _theme_shown():
+	return theme != 0 and not local_off
+
+
 func _build(zone):
 	_clear()
 	root = Spatial.new()
@@ -241,8 +318,12 @@ func _build(zone):
 	zone.add_child(root)
 	var space = root.get_world().direct_space_state
 	var shadow_scene = load("res://Scenes/Map/Props/prop_shadow.tscn")
+	var shown = _theme_shown()
+	launcher_tops = {}
 	for item in items:
 		var kind = item[0]
+		if kind != KIND_LAUNCHER and not shown:
+			continue
 		var pos = item[1]
 		var size = item[3] / 100.0
 		var node = MeshInstance.new()
@@ -250,18 +331,20 @@ func _build(zone):
 		root.add_child(node)
 		var ground = _ground(space, pos)
 		node.global_transform = Transform(Basis(Vector3.UP, deg2rad(item[2])).scaled(Vector3.ONE * size), ground)
+		if kind == KIND_LAUNCHER:
+			launcher_tops[item[4]] = ground + Vector3(0, LAUNCHER_TOP * size, 0)
 		if shadow_scene != null:
 			var shadow = shadow_scene.instance()
 			shadow.scale = Vector3.ONE * _shadow_size(kind)
 			shadow.translation = Vector3(0, 0.05, 0)
 			node.add_child(shadow)
-	if snow:
+	if snow and shown:
 		snow_node = _make_snow()
 		snow_far = _make_snow_far()
 		snow_moved_once = false
 		zone.add_child(snow_node)
 		zone.add_child(snow_far)
-	if cover:
+	if cover and shown:
 		_apply_cover(zone)
 
 
@@ -284,6 +367,7 @@ func _shadow_size(kind):
 		KIND_TREE: return 3.2
 		KIND_SNOWMAN: return 1.3
 		KIND_PRESENT: return 1.0
+		KIND_LAUNCHER: return 1.2
 	return 0.5
 
 
@@ -461,6 +545,7 @@ func _mesh(kind, variant):
 		KIND_SNOWMAN: _snowman(parts)
 		KIND_PRESENT: _present(parts, variant)
 		KIND_CANDYCANE: _candycane(parts)
+		KIND_LAUNCHER: _launcher(parts)
 	var mesh = ArrayMesh.new()
 	for mat_key in parts.keys():
 		var st = parts[mat_key]
@@ -554,6 +639,20 @@ func _tree(parts):
 		var basis = Basis(Vector3(0, 0, 1), a)
 		var tip = basis.xform(Vector3(0, 0.14, 0))
 		_add(parts, "gold", _cone(0.07, 0.24, 4), Transform(basis, Vector3(0, top, 0) + tip))
+
+
+# a fireworks launcher about 0.95 m tall at 100 %: a wooden crate with four mortar tubes leaning a little outwards
+func _launcher(parts):
+	_add(parts, "trunk", _box(Vector3(0.9, 0.36, 0.9)), _at(0, 0.18, 0))
+	_add(parts, "black", _box(Vector3(0.94, 0.06, 0.94)), _at(0, 0.36, 0))
+	var tubes = ["red", "gold", "blue", "red"]
+	for i in range(4):
+		var a = TAU * (i + 0.5) / 4.0
+		var lean = Basis(Vector3(sin(a), 0, -cos(a)), 0.12) # tips the top outwards
+		var foot = Vector3(cos(a) * 0.2, 0.39, sin(a) * 0.2)
+		_add(parts, tubes[i], _cyl(0.1, 0.11, 0.56, 12), Transform(lean, foot + lean.xform(Vector3(0, 0.28, 0))))
+		_add(parts, "black", _cyl(0.075, 0.075, 0.02, 12), Transform(lean, foot + lean.xform(Vector3(0, 0.565, 0))))
+		_add(parts, "white", _cyl(0.104, 0.104, 0.05, 12), Transform(lean, foot + lean.xform(Vector3(0, 0.42, 0))))
 
 
 # a snowman about 2.2 m tall at 100 %, looking along +Z (towards the admin who placed it)

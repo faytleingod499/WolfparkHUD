@@ -1,0 +1,852 @@
+extends Node
+
+# Fireworks for the Map Themes launchers. The server sends one chat line per show:
+#     wpk:<seed>:<entry>-<entry>...   entry = launcher id, or id_settings (the settings to use, just saved)
+#     wpk:<seed>:stop
+# and every HUD builds the same rockets from the seed and each launcher's settings (16 numbers joined by '.').
+#
+# A rocket and a burst are each one MeshInstance whose shader moves every spark from the time since it started, so
+# nothing is moved from script each frame (moving particle emitters every frame drew nothing in this game). Sounds are
+# made here in code, once, the first time they are needed. The admin launcher menu runs its own copy in a preview world.
+
+# name, lowest, highest, default (the server's MapThemes.Fireworks.cs has the same table)
+const FIELDS = [
+	["version", 1, 1, 1],
+	["height", 8, 90, 32],
+	["size", 2, 30, 10],
+	["shape", 0, 6, 0],
+	["color", 0, 1000, 560],
+	["colormode", 0, 3, 0],
+	["color2", 0, 1000, 120],
+	["effects", 0, 63, 8],
+	["rockets", 1, 8, 1],
+	["spread", 0, 45, 10],
+	["repeats", 1, 60, 5],
+	["interval", 2, 100, 15],
+	["delay", 0, 600, 0],
+	["sparks", 20, 400, 140],
+	["burst", 8, 60, 25],
+	["inshows", 0, 1, 1],
+]
+const F_HEIGHT = 1
+const F_SIZE = 2
+const F_SHAPE = 3
+const F_COLOR = 4
+const F_MODE = 5
+const F_COLOR2 = 6
+const F_EFFECTS = 7
+const F_ROCKETS = 8
+const F_SPREAD = 9
+const F_REPEATS = 10
+const F_INTERVAL = 11
+const F_DELAY = 12
+const F_SPARKS = 13
+const F_BURST = 14
+const F_INSHOWS = 15
+
+const SHAPES = ["Peony", "Ring", "Willow", "Palm", "Heart", "Star", "Crossette"]
+const MODES = ["One color", "Two colors", "Rainbow", "Random"]
+const FX_CRACKLE = 1
+const FX_TRAIL = 2
+const FX_STROBE = 4
+const FX_FLASH = 8
+const FX_WHISTLE = 16
+const FX_GLITTER = 32
+const FX_NAMES = [[FX_CRACKLE, "Crackle"], [FX_TRAIL, "Glitter trail"], [FX_STROBE, "Strobe"], [FX_FLASH, "Flash"],
+	[FX_WHISTLE, "Whistle"], [FX_GLITTER, "Falling glitter"]]
+const WHITE_END = 60 # color slider values below this are white
+
+const CLIMB_SPEED = 24.0 # meters a second, on average
+const MAX_BURSTS = 28
+const MAX_ROCKETS = 40
+const MAX_LIGHTS = 4
+const MAX_EVENTS = 4000
+const SOUND_RATE = 22050
+const SOUND_PLAYERS = 12
+const SPEED_OF_SOUND = 343.0
+
+var map = null # the map themes node (items, launcher tops, the zone); null in the preview
+var preview_root = null # the preview's Spatial: set for the admin menu's copy
+var muted = false
+
+var res = {}
+var clock = 0.0
+var events = [] # [time, launch position, settings, seed]
+var live = [] # {node, t, end, ...}
+var lights = 0
+var fw_root = null
+var players = []
+var sounds_due = [] # [time, sound name, position, unit db, pitch]
+
+
+func _exit_tree():
+	stop_all()
+	res = {}
+
+
+# --- settings ---
+
+static func default_settings():
+	var s = []
+	for f in FIELDS:
+		s.append(f[3])
+	return s
+
+
+# the settings text, every number kept in its range; anything unreadable is the default
+static func parse_settings(text):
+	var parts = str(text).split(".")
+	var s = []
+	for i in range(FIELDS.size()):
+		var f = FIELDS[i]
+		if i < parts.size() and parts[i].is_valid_integer():
+			s.append(int(clamp(int(parts[i]), f[1], f[2])))
+		else:
+			s.append(f[3])
+	return s
+
+
+static func settings_text(s):
+	var parts = PoolStringArray()
+	for v in s:
+		parts.append(str(int(v)))
+	return parts.join(".")
+
+
+# the color slider's value -> the color: white at the left end, then the hues
+static func slider_color(v):
+	if v < WHITE_END:
+		return Color(1, 1, 1)
+	return Color.from_hsv(float(v - WHITE_END) / float(1000 - WHITE_END), 0.85, 1.0)
+
+
+# seconds one launcher's part of a show takes (the server works this out the same way)
+static func launcher_seconds(s):
+	return s[F_DELAY] / 10.0 + (s[F_REPEATS] - 1) * s[F_INTERVAL] / 10.0 + s[F_HEIGHT] / CLIMB_SPEED + s[F_BURST] / 10.0 + 1.0
+
+
+static func mix_seed(a, b, c, d):
+	var h = int(a) & 0x7fffffff
+	for v in [b, c, d]:
+		h = (h ^ (int(v) & 0x7fffffff)) * 16777619
+		h = (h ^ (h >> 15)) & 0x7fffffff
+	return h
+
+
+# --- the show lines ---
+
+func take_show(body):
+	var parts = body.split(":", true)
+	if parts.size() < 3 or not parts[1].is_valid_integer():
+		return
+	if parts[2] == "stop":
+		stop_all()
+		return
+	if muted or map == null:
+		return
+	var seed_value = int(parts[1])
+	for entry in parts[2].split("-", false):
+		var bits = entry.split("_", false)
+		if bits.empty() or not bits[0].is_valid_integer():
+			continue
+		var id = int(bits[0])
+		var launcher = map.launcher(id)
+		if launcher == null:
+			continue
+		var settings = parse_settings(bits[1]) if bits.size() > 1 else launcher[5]
+		schedule(map.launcher_top(id), settings, seed_value, id, false)
+
+
+# every rocket of one launcher's part of a show, from the seed (so it is the same for everyone)
+func schedule(launch_pos, s, seed_value, id, preview):
+	var delay = 0.0 if preview else s[F_DELAY] / 10.0
+	var repeats = min(s[F_REPEATS], 6) if preview else s[F_REPEATS]
+	for v in range(repeats):
+		for r in range(s[F_ROCKETS]):
+			if events.size() >= MAX_EVENTS:
+				return
+			var seed_r = mix_seed(seed_value, id, v, r)
+			var rng = RandomNumberGenerator.new()
+			rng.seed = seed_r
+			var t = delay + v * s[F_INTERVAL] / 10.0 + (rng.randf() * 0.18 if r > 0 else 0.0)
+			events.append([clock + t, launch_pos, s, seed_r, r])
+	events.sort_custom(self, "_by_time")
+
+
+func _by_time(a, b):
+	return a[0] < b[0]
+
+
+func stop_all():
+	events = []
+	sounds_due = []
+	for piece in live:
+		if is_instance_valid(piece.node):
+			piece.node.queue_free()
+		if piece.has("light") and is_instance_valid(piece.light):
+			piece.light.queue_free()
+	live = []
+	lights = 0
+	if fw_root != null and is_instance_valid(fw_root):
+		fw_root.queue_free()
+	fw_root = null
+	players = []
+
+
+func busy():
+	return not events.empty() or not live.empty()
+
+
+# --- every frame ---
+
+func _process(delta):
+	if events.empty() and live.empty() and sounds_due.empty():
+		clock = 0.0 # keeps the numbers small between shows
+		return
+	clock += delta
+	var parent = _parent()
+	if parent == null:
+		# no island to show it on (another zone, loading): let the time pass so the show stays in step
+		while not events.empty() and events[0][0] <= clock:
+			events.pop_front()
+		return
+	if fw_root == null or not is_instance_valid(fw_root) or fw_root.get_parent() != parent:
+		if fw_root != null and is_instance_valid(fw_root):
+			fw_root.queue_free()
+		live = []
+		lights = 0
+		players = []
+		fw_root = Spatial.new()
+		fw_root.name = "WolfparkFireworks"
+		parent.add_child(fw_root)
+	while not events.empty() and events[0][0] <= clock:
+		var e = events.pop_front()
+		_launch(e[1], e[2], e[3], e[4])
+	var i = live.size() - 1
+	while i >= 0:
+		var piece = live[i]
+		piece.t += delta
+		if not is_instance_valid(piece.node) or piece.t >= piece.end:
+			if is_instance_valid(piece.node):
+				piece.node.queue_free()
+			if piece.has("light") and is_instance_valid(piece.light):
+				piece.light.queue_free()
+				lights -= 1
+			live.remove(i)
+		else:
+			piece.mat.set_shader_param("t", piece.t)
+			if piece.kind == "rocket" and not piece.burst_done and piece.t >= piece.climb:
+				piece.burst_done = true
+				_burst(piece.apex, piece.settings, piece.seed)
+			if piece.has("light") and is_instance_valid(piece.light):
+				piece.light.light_energy = max(0.0, piece.light_energy * (1.0 - piece.t / 0.7))
+		i -= 1
+	_play_due()
+
+
+func _parent():
+	if preview_root != null:
+		return preview_root if is_instance_valid(preview_root) and preview_root.is_inside_tree() else null
+	if map == null or muted:
+		return null
+	return map._zone()
+
+
+func _launch(pos, s, seed_r, r):
+	var rockets = 0
+	for piece in live:
+		if piece.kind == "rocket":
+			rockets += 1
+	if rockets >= MAX_ROCKETS:
+		return
+	var rng = RandomNumberGenerator.new()
+	rng.seed = seed_r
+	rng.randf() # the stagger
+	# the lean: rockets of one volley fan out around the launcher, a single rocket leans a random way
+	var n = s[F_ROCKETS]
+	var spread = deg2rad(s[F_SPREAD])
+	var tilt = spread * (0.55 + 0.45 * rng.randf()) if n > 1 else spread * rng.randf()
+	var around = (float(r) / n * TAU + rng.randf_range(-0.3, 0.3)) if n > 1 else rng.randf() * TAU
+	var dir = Vector3(sin(tilt) * cos(around), cos(tilt), sin(tilt) * sin(around)).normalized()
+	var height = s[F_HEIGHT] * rng.randf_range(0.94, 1.06)
+	var climb = height / CLIMB_SPEED
+	var trail = (s[F_EFFECTS] & FX_TRAIL) != 0
+	var node = MeshInstance.new()
+	node.mesh = _rocket_mesh(trail)
+	node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+	var mat = ShaderMaterial.new()
+	mat.shader = _shader("rocket")
+	mat.set_shader_param("t", 0.0)
+	mat.set_shader_param("climb", climb)
+	mat.set_shader_param("height", height)
+	mat.set_shader_param("dir", dir)
+	mat.set_shader_param("trail_life", 1.3 if trail else 0.55)
+	mat.set_shader_param("glitter", 1.0 if trail else 0.0)
+	node.material_override = mat
+	fw_root.add_child(node)
+	node.global_transform = Transform(Basis(), pos)
+	live.append({"node": node, "mat": mat, "t": 0.0, "end": climb + 1.4, "kind": "rocket", "climb": climb,
+		"apex": pos + dir * height, "settings": s, "seed": seed_r, "burst_done": false})
+	_sound("launch", pos, -9.0, rng.randf_range(0.9, 1.15), 0.0)
+	if (s[F_EFFECTS] & FX_WHISTLE) != 0:
+		_sound("whistle", pos + dir * height * 0.5, -6.0, clamp(1.6 / max(climb, 0.5), 0.75, 1.5), 0.05)
+
+
+func _burst(apex, s, seed_r):
+	var bursts = 0
+	for piece in live:
+		if piece.kind == "burst":
+			bursts += 1
+	if bursts >= MAX_BURSTS:
+		return
+	var rng = RandomNumberGenerator.new()
+	rng.seed = seed_r ^ 0x5bd1e995
+	var fx = s[F_EFFECTS]
+	var shape = s[F_SHAPE]
+	var radius = s[F_SIZE] * rng.randf_range(0.92, 1.08)
+	var life = s[F_BURST] / 10.0
+	if shape == 2:
+		life *= 1.5 # willows hang
+	var c1 = slider_color(s[F_COLOR])
+	var c2 = slider_color(s[F_COLOR2])
+	var two = 0.0
+	var rainbow = 0.0
+	match s[F_MODE]:
+		0:
+			c2 = c1
+		1:
+			two = 0.5
+		2:
+			rainbow = 1.0
+		3:
+			c1 = Color.from_hsv(rng.randf(), 0.85, 1.0)
+			c2 = Color.from_hsv(fmod(c1.h + rng.randf_range(0.25, 0.6), 1.0), 0.85, 1.0)
+			two = 0.4
+	var node = MeshInstance.new()
+	node.mesh = _burst_mesh(shape, s[F_SPARKS], (fx & FX_GLITTER) != 0)
+	node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+	var mat = ShaderMaterial.new()
+	mat.shader = _shader("burst")
+	mat.set_shader_param("t", 0.0)
+	mat.set_shader_param("life", life)
+	mat.set_shader_param("radius", radius)
+	mat.set_shader_param("droop", 5.0 if shape == 2 else (2.6 if shape == 3 else 1.4))
+	mat.set_shader_param("streak", 0.22 if shape in [2, 3] else 0.07)
+	mat.set_shader_param("size", 0.14 + radius * 0.035)
+	mat.set_shader_param("col1", c1)
+	mat.set_shader_param("col2", c2)
+	mat.set_shader_param("two", two)
+	mat.set_shader_param("rainbow", rainbow)
+	mat.set_shader_param("crackle", 1.0 if (fx & FX_CRACKLE) != 0 else 0.0)
+	mat.set_shader_param("strobe", 1.0 if (fx & FX_STROBE) != 0 else 0.0)
+	mat.set_shader_param("cross", 1.0 if shape == 6 else 0.0)
+	mat.set_shader_param("orient", _orient(shape, apex, rng))
+	node.material_override = mat
+	fw_root.add_child(node)
+	node.global_transform = Transform(Basis(), apex)
+	var piece = {"node": node, "mat": mat, "t": 0.0, "end": life * (1.9 if (fx & FX_GLITTER) != 0 else 1.35) + 0.3, "kind": "burst"}
+	if (fx & FX_FLASH) != 0 and lights < MAX_LIGHTS:
+		var light = OmniLight.new()
+		light.light_color = c1.linear_interpolate(Color(1, 1, 1), 0.35)
+		light.omni_range = radius * 4.0 + 10.0
+		light.omni_attenuation = 1.6
+		light.shadow_enabled = false
+		piece.light_energy = 4.0
+		light.light_energy = 4.0
+		fw_root.add_child(light)
+		light.global_transform = Transform(Basis(), apex)
+		piece.light = light
+		lights += 1
+	live.append(piece)
+	var pitch = clamp(1.25 - radius / 45.0, 0.6, 1.25) * rng.randf_range(0.92, 1.08)
+	_sound("boom", apex, clamp(-4.0 + radius * 0.3, -4.0, 4.0), pitch, 0.0)
+	if (fx & FX_CRACKLE) != 0:
+		_sound("crackle", apex, -3.0, rng.randf_range(0.9, 1.1), life * 0.5)
+
+
+# which way the burst's shape faces: rings tilt any way, hearts and stars stand up facing this player's camera
+func _orient(shape, apex, rng):
+	if shape == 1:
+		return Basis(Vector3(1, 0, 0), rng.randf_range(0.3, 1.3)).rotated(Vector3.UP, rng.randf() * TAU)
+	if shape == 4 or shape == 5:
+		var cam = _camera()
+		var yaw = rng.randf() * TAU
+		if cam != null:
+			var to = cam.global_transform.origin - apex
+			yaw = atan2(to.x, to.z)
+		return Basis(Vector3.UP, yaw)
+	return Basis(Vector3.UP, rng.randf() * TAU)
+
+
+func _camera():
+	if fw_root == null or not is_instance_valid(fw_root) or not fw_root.is_inside_tree():
+		return null
+	return fw_root.get_viewport().get_camera()
+
+
+# --- the meshes: every spark is a quad; where it is at time t is worked out in the shader ---
+
+func _quad(arrays, dir, other, kind, r1, r2, r3):
+	var base = arrays.v.size()
+	for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		arrays.v.append(dir)
+		arrays.n.append(other)
+		arrays.uv.append(corner)
+		arrays.uv2.append(Vector2(r1, r2))
+		arrays.c.append(Color(kind, r3, 0, 1))
+	for k in [0, 1, 2, 0, 2, 3]:
+		arrays.i.append(base + k)
+
+
+func _commit(arrays, aabb):
+	var a = []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = PoolVector3Array(arrays.v)
+	a[Mesh.ARRAY_NORMAL] = PoolVector3Array(arrays.n)
+	a[Mesh.ARRAY_TEX_UV] = PoolVector2Array(arrays.uv)
+	a[Mesh.ARRAY_TEX_UV2] = PoolVector2Array(arrays.uv2)
+	a[Mesh.ARRAY_COLOR] = PoolColorArray(arrays.c)
+	a[Mesh.ARRAY_INDEX] = PoolIntArray(arrays.i)
+	var mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	mesh.custom_aabb = aabb # the shader moves everything far from where the vertices are
+	return mesh
+
+
+# plain Arrays while building (a Pool array read out of a Dictionary is a copy, so appending to it would be lost)
+static func _new_arrays():
+	return {"v": [], "n": [], "uv": [], "uv2": [], "c": [], "i": []}
+
+
+func _rocket_mesh(glitter):
+	var key = "rocket_" + str(glitter)
+	if res.has(key):
+		return res[key]
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 77
+	var arrays = _new_arrays()
+	_quad(arrays, Vector3.ZERO, Vector3.ZERO, 0.0, 0.5, 0.5, 0.5) # the head
+	for i in range(320 if glitter else 150):
+		var drift = Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))
+		_quad(arrays, drift, Vector3.ZERO, 1.0, float(i) / (320 if glitter else 150), rng.randf(), rng.randf())
+	var mesh = _commit(arrays, AABB(Vector3(-80, -10, -80), Vector3(160, 110, 160)))
+	res[key] = mesh
+	return mesh
+
+
+# directions out from the middle, 1 = the burst's radius
+func _burst_mesh(shape, sparks, glitter):
+	var key = "burst_%d_%d_%s" % [shape, sparks, str(glitter)]
+	if res.has(key):
+		return res[key]
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 1000 + shape * 31 + sparks
+	var arrays = _new_arrays()
+	match shape:
+		1: # ring
+			for i in range(sparks):
+				var a = TAU * i / sparks + rng.randf_range(-0.02, 0.02)
+				_quad(arrays, Vector3(cos(a), sin(a), 0) * rng.randf_range(0.97, 1.03), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+		3: # palm: a few thick arms, mostly upwards
+			var arms = int(clamp(6 + sparks / 40, 6, 12))
+			for i in range(sparks):
+				var arm = i % arms
+				var a = TAU * arm / arms
+				var up = 0.35 + 0.25 * ((arm * 7) % 3) / 2.0
+				var d = Vector3(cos(a) * (1.0 - up), up, sin(a) * (1.0 - up)).normalized()
+				d += Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 0.04
+				_quad(arrays, d * rng.randf_range(0.35, 1.2), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+		4: # heart, standing up
+			for i in range(sparks):
+				var a = TAU * i / sparks
+				var x = 16.0 * pow(sin(a), 3)
+				var y = 13.0 * cos(a) - 5.0 * cos(2 * a) - 2.0 * cos(3 * a) - cos(4 * a)
+				_quad(arrays, Vector3(x, y + 3.0, 0) / 17.0 * rng.randf_range(0.98, 1.02), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+		5: # five-point star outline
+			var corners = []
+			for k in range(10):
+				var a = PI / 2.0 + TAU * k / 10.0
+				var rr = 1.0 if k % 2 == 0 else 0.42
+				corners.append(Vector2(cos(a), sin(a)) * rr)
+			for i in range(sparks):
+				var f = float(i) / sparks * 10.0
+				var k = int(f)
+				var p = corners[k].linear_interpolate(corners[(k + 1) % 10], f - k)
+				_quad(arrays, Vector3(p.x, p.y, 0) * rng.randf_range(0.98, 1.02), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+		6: # crossette: stars that split in four
+			var parents = int(max(8, sparks / 5))
+			for i in range(parents):
+				var d = _sphere(i, parents, rng)
+				_quad(arrays, d, Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+				var side = d.cross(Vector3.UP if abs(d.y) < 0.9 else Vector3.RIGHT).normalized()
+				var side2 = d.cross(side).normalized()
+				for child in [side, -side, side2, -side2]:
+					_quad(arrays, d, child * 0.5, 0.25, rng.randf(), rng.randf(), rng.randf())
+		_: # peony and willow: a full sphere
+			for i in range(sparks):
+				_quad(arrays, _sphere(i, sparks, rng) * rng.randf_range(0.9, 1.0), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+	if glitter:
+		for i in range(sparks / 2):
+			var d = Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+			_quad(arrays, d * rng.randf_range(0.3, 1.0), Vector3.ZERO, 0.5, rng.randf(), rng.randf(), rng.randf())
+	var mesh = _commit(arrays, AABB(Vector3(-45, -70, -45), Vector3(90, 115, 90)))
+	res[key] = mesh
+	return mesh
+
+
+static func _sphere(i, n, rng):
+	var y = 1.0 - 2.0 * (i + 0.5) / n
+	var r = sqrt(max(0.0, 1.0 - y * y))
+	var a = i * 2.39996323 + rng.randf_range(-0.05, 0.05)
+	return Vector3(cos(a) * r, y, sin(a) * r)
+
+
+func _shader(name):
+	if res.has("shader_" + name):
+		return res["shader_" + name]
+	var shader = Shader.new()
+	shader.code = ROCKET_SHADER if name == "rocket" else BURST_SHADER
+	res["shader_" + name] = shader
+	return shader
+
+
+const SPARK_FRAGMENT = """
+void fragment() {
+	float d = length(UV);
+	float a = clamp(1.0 - d, 0.0, 1.0);
+	a *= a;
+	vec3 core = vec3(1.0) * smoothstep(0.45, 0.0, d) * 0.6;
+	ALBEDO = (vcol + core) * a * vb;
+	ALPHA = 1.0;
+}
+"""
+
+const ROCKET_SHADER = """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, skip_vertex_transform;
+uniform float t;
+uniform float climb = 1.3;
+uniform float height = 30.0;
+uniform vec3 dir = vec3(0.0, 1.0, 0.0);
+uniform float trail_life = 0.55;
+uniform float glitter = 0.0;
+varying vec3 vcol;
+varying float vb;
+
+vec3 path(float tau) {
+	float x = clamp(tau / climb, 0.0, 1.0);
+	return dir * height * (1.0 - (1.0 - x) * (1.0 - x));
+}
+
+void vertex() {
+	float kind = COLOR.r;
+	float r2 = UV2.y;
+	vec3 p;
+	vec3 vel;
+	float b = 0.0;
+	float sz = 0.16;
+	if (kind < 0.5) {
+		float x = clamp(t / climb, 0.0, 1.0);
+		p = path(t);
+		vel = dir * height * 2.0 * (1.0 - x) / climb;
+		b = t < climb ? 2.2 : 0.0;
+		sz = 0.22;
+		vcol = vec3(1.0, 0.85, 0.6);
+	} else {
+		float tau = UV2.x * climb;
+		float age = t - tau;
+		p = path(tau) + VERTEX * 0.35 * age - vec3(0.0, 1.6 * age * age, 0.0);
+		vel = vec3(0.0, -3.2 * age, 0.0);
+		if (age > 0.0 && age < trail_life) {
+			b = pow(1.0 - age / trail_life, 1.5) * 1.1;
+			if (glitter > 0.5) {
+				float tw = step(0.55, fract(sin(floor(t * 22.0) + r2 * 91.0) * 43758.5453));
+				b *= 0.35 + tw * 1.6;
+			}
+		}
+		vcol = mix(vec3(1.0, 0.55, 0.15), vec3(1.0, 0.9, 0.7), glitter);
+		sz = 0.09 * (0.6 + 0.8 * r2);
+	}
+	vec4 c = MODELVIEW_MATRIX * vec4(p, 1.0);
+	vec2 v2 = (MODELVIEW_MATRIX * vec4(vel, 0.0)).xy;
+	float sp = length(v2);
+	vec2 along = sp > 0.001 ? v2 / sp : vec2(0.0, 1.0);
+	vec2 side = vec2(-along.y, along.x);
+	float len = sz + sp * 0.03;
+	if (b <= 0.0) { sz = 0.0; len = 0.0; }
+	c.xy += side * UV.x * sz + along * (UV.y * len - (len - sz));
+	VERTEX = c.xyz;
+	vb = b;
+}
+""" + SPARK_FRAGMENT
+
+const BURST_SHADER = """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, skip_vertex_transform;
+uniform float t;
+uniform float life = 2.5;
+uniform float radius = 10.0;
+uniform float droop = 1.4;
+uniform float streak = 0.07;
+uniform float size = 0.5;
+uniform vec4 col1 : hint_color = vec4(1.0, 0.3, 0.3, 1.0);
+uniform vec4 col2 : hint_color = vec4(0.3, 0.5, 1.0, 1.0);
+uniform float two = 0.0;
+uniform float rainbow = 0.0;
+uniform float crackle = 0.0;
+uniform float strobe = 0.0;
+uniform float cross = 0.0;
+uniform mat3 orient = mat3(1.0);
+varying vec3 vcol;
+varying float vb;
+
+vec3 hsv(float h) {
+	vec3 k = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+	return mix(vec3(1.0), k, 0.85);
+}
+
+float noise1(float x) {
+	return fract(sin(x) * 43758.5453);
+}
+
+void vertex() {
+	float kind = COLOR.r;
+	float r1 = UV2.x;
+	float r2 = UV2.y;
+	float r3 = COLOR.g;
+	float k = 3.0 / (0.3 * life);
+	vec3 dir = orient * VERTEX;
+	vec3 p = dir * radius * (1.0 - exp(-k * t));
+	vec3 vel = dir * radius * k * exp(-k * t);
+	float li = life * (0.75 + 0.4 * r1);
+	float b = t < li ? pow(1.0 - t / li, 0.6) : 0.0;
+	float sz = size * (0.7 + 0.6 * r2);
+	vec3 col = r3 < two ? col2.rgb : col1.rgb;
+	if (rainbow > 0.5) {
+		col = hsv(atan(VERTEX.z, VERTEX.x) / 6.2832 + 0.5 + VERTEX.y * 0.25);
+	}
+	float ts = 0.42 * life;
+	if (kind > 0.1 && kind < 0.4) {
+		// a crossette's child: hidden until its star splits, then flies off sideways
+		vec3 at = dir * radius * (1.0 - exp(-k * ts));
+		float u = max(t - ts, 0.0);
+		vec3 off = orient * NORMAL * radius;
+		p = at + off * (1.0 - exp(-k * 1.4 * u));
+		vel = off * k * 1.4 * exp(-k * 1.4 * u);
+		float lc = life * 0.55 * (0.8 + 0.4 * r1);
+		b = (t > ts && u < lc) ? 1.3 * pow(1.0 - u / lc, 0.6) : 0.0;
+		sz *= 0.8;
+	} else if (cross > 0.5 && kind < 0.1) {
+		b = t < ts ? 1.0 : 0.0; // the star itself is gone when it splits
+	}
+	if (kind > 0.4) {
+		// falling glitter: shows up late, slow, twinkles gold-white
+		float tg = life * (0.3 + 0.35 * r2);
+		float lg = life * 0.9;
+		p = dir * radius * 0.8 * (1.0 - exp(-k * 0.6 * t));
+		vel = vec3(0.0);
+		float u = t - tg;
+		b = (u > 0.0 && u < lg) ? (1.0 - u / lg) : 0.0;
+		b *= step(0.6, noise1(floor(t * 16.0) + r3 * 57.0)) * 1.6;
+		col = vec3(1.0, 0.85, 0.55);
+		sz *= 0.45;
+		p.y -= 0.6 * droop * t * t;
+	}
+	p.y -= 0.5 * droop * t * t;
+	vel.y -= droop * t;
+	if (crackle > 0.5 && kind < 0.4) {
+		float f = smoothstep(0.5, 0.65, t / li);
+		float on = step(0.5, noise1(floor(t * 28.0) + r2 * 113.0));
+		b *= mix(1.0, on * 2.4, f);
+		col = mix(col, vec3(1.0, 0.95, 0.85), f * 0.7);
+	}
+	if (strobe > 0.5 && kind < 0.4) {
+		b *= mix(1.0, step(0.5, fract(t * 10.0 + r2 * 7.0)), step(0.3, t / li));
+	}
+	// the first moment of the burst is a white flash
+	col = mix(col, vec3(1.0), clamp(1.0 - t / 0.15, 0.0, 1.0) * 0.7);
+	b *= 1.0 + 1.5 * clamp(1.0 - t / 0.1, 0.0, 1.0);
+	vcol = col;
+	vec4 c = MODELVIEW_MATRIX * vec4(p, 1.0);
+	vec2 v2 = (MODELVIEW_MATRIX * vec4(vel, 0.0)).xy;
+	float sp = length(v2);
+	vec2 along = sp > 0.001 ? v2 / sp : vec2(0.0, 1.0);
+	vec2 side = vec2(-along.y, along.x);
+	float len = sz + sp * streak;
+	if (b <= 0.0) { sz = 0.0; len = 0.0; }
+	c.xy += side * UV.x * sz + along * (UV.y * len - (len - sz));
+	VERTEX = c.xyz;
+	vb = b * 2.2;
+}
+""" + SPARK_FRAGMENT
+
+
+# --- sounds, made here ---
+
+func _sound(name, pos, db, pitch, after):
+	var at = clock + after
+	if preview_root == null:
+		var cam = _camera()
+		if cam != null:
+			at += min(cam.global_transform.origin.distance_to(pos) / SPEED_OF_SOUND, 1.2) # the boom comes after the light
+	sounds_due.append([at, name, pos, db, pitch])
+
+
+func _play_due():
+	if sounds_due.empty() or fw_root == null:
+		return
+	var i = sounds_due.size() - 1
+	while i >= 0:
+		var due = sounds_due[i]
+		if due[0] <= clock:
+			sounds_due.remove(i)
+			_play(due[1], due[2], due[3], due[4])
+		i -= 1
+
+
+func _play(name, pos, db, pitch):
+	var stream = _stream(name)
+	if stream == null:
+		return
+	var player = null
+	for p in players:
+		if is_instance_valid(p) and not p.playing:
+			player = p
+			break
+	if player == null:
+		if players.size() < SOUND_PLAYERS:
+			player = AudioStreamPlayer.new() if preview_root != null else AudioStreamPlayer3D.new()
+			player.bus = "SFX"
+			fw_root.add_child(player)
+			players.append(player)
+		else:
+			return # too many at once: this one is lost in the noise anyway
+	player.stream = stream
+	player.pitch_scale = pitch
+	if preview_root != null:
+		player.volume_db = db - 8.0
+	else:
+		player.unit_db = db
+		player.max_db = 3.0
+		player.unit_size = 30.0 if name in ["boom", "crackle"] else 10.0
+		player.max_distance = 450.0
+		player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
+		player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
+		player.global_transform = Transform(Basis(), pos)
+	player.play()
+
+
+func _stream(name):
+	if res.has("sound_" + name):
+		return res["sound_" + name]
+	var samples = null
+	match name:
+		"boom": samples = make_boom()
+		"crackle": samples = make_crackle()
+		"whistle": samples = make_whistle()
+		"launch": samples = make_launch()
+	if samples == null:
+		return null
+	var stream = to_stream(samples)
+	res["sound_" + name] = stream
+	return stream
+
+
+static func to_stream(samples):
+	var peak = 0.0001
+	for v in samples:
+		peak = max(peak, abs(v))
+	var scale = 0.9 / peak
+	var buf = StreamPeerBuffer.new()
+	for v in samples:
+		buf.put_16(int(clamp(v * scale, -1.0, 1.0) * 32767.0))
+	var stream = AudioStreamSample.new()
+	stream.format = AudioStreamSample.FORMAT_16_BITS
+	stream.mix_rate = SOUND_RATE
+	stream.stereo = false
+	stream.data = buf.data_array
+	return stream
+
+
+# a deep thump with a crack on top and a rumbling tail
+static func make_boom():
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 4242
+	var n = int(SOUND_RATE * 2.0)
+	var out = []
+	out.resize(n)
+	var low = 0.0
+	var low2 = 0.0
+	var phase = 0.0
+	for i in range(n):
+		var t = float(i) / SOUND_RATE
+		var noise = rng.randf_range(-1.0, 1.0)
+		low += (noise - low) * 0.06
+		low2 += (low - low2) * 0.08
+		phase += TAU * (34.0 + 46.0 * exp(-t * 9.0)) / SOUND_RATE
+		var thump = sin(phase) * exp(-t * 3.2) * 0.9
+		var crack = noise * exp(-t * 60.0) * 0.6
+		var body = low * 3.0 * exp(-t * 2.4)
+		var rumble = low2 * 9.0 * exp(-t * 1.3) * min(t * 8.0, 1.0)
+		out[i] = thump + crack + body + rumble
+	return out
+
+
+# popping and fizzing, thinning out
+static func make_crackle():
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 777
+	var n = int(SOUND_RATE * 1.8)
+	var out = []
+	out.resize(n)
+	for i in range(n):
+		out[i] = 0.0
+	var t = 0.0
+	while t < 1.7:
+		var start = int(t * SOUND_RATE)
+		var amp = rng.randf_range(0.3, 1.0) * (1.0 - t / 1.8)
+		var length = int(rng.randf_range(0.002, 0.006) * SOUND_RATE)
+		var last = 0.0
+		for k in range(length):
+			if start + k >= n:
+				break
+			var v = rng.randf_range(-1.0, 1.0)
+			out[start + k] += (v - last) * amp * (1.0 - float(k) / length) # high-passed noise
+			last = v
+		t += rng.randf_range(0.004, 0.03) * (1.0 + t * 1.5)
+	return out
+
+
+# rising whistle
+static func make_whistle():
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 99
+	var n = int(SOUND_RATE * 1.6)
+	var out = []
+	out.resize(n)
+	var phase = 0.0
+	for i in range(n):
+		var t = float(i) / SOUND_RATE
+		var f = 900.0 * pow(2.6, t / 1.6) + sin(t * 38.0) * 25.0
+		phase += TAU * f / SOUND_RATE
+		var env = min(t / 0.08, 1.0) * min((1.6 - t) / 0.12, 1.0)
+		out[i] = (sin(phase) * 0.8 + rng.randf_range(-0.12, 0.12)) * env
+	return out
+
+
+# the thump and whoosh of the rocket leaving
+static func make_launch():
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 5
+	var n = int(SOUND_RATE * 0.5)
+	var out = []
+	out.resize(n)
+	var band = 0.0
+	var phase = 0.0
+	for i in range(n):
+		var t = float(i) / SOUND_RATE
+		var noise = rng.randf_range(-1.0, 1.0)
+		band += (noise - band) * 0.25
+		phase += TAU * (70.0 + 60.0 * exp(-t * 25.0)) / SOUND_RATE
+		out[i] = sin(phase) * exp(-t * 18.0) + band * exp(-t * 7.0) * min(t * 40.0, 1.0) * 0.8
+	return out
