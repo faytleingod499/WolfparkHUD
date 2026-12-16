@@ -80,10 +80,14 @@ var lights = 0
 var fw_root = null
 var players = []
 var sounds_due = [] # [time, sound name, position, unit db, pitch]
+var warm_thread = null # makes the sounds in the background (see _warm_sounds)
 
 
 func _exit_tree():
 	stop_all()
+	if warm_thread != null:
+		warm_thread.wait_to_finish() # never leave a thread running when the game quits
+		warm_thread = null
 	res = {}
 
 
@@ -206,9 +210,19 @@ func busy():
 
 # --- every frame ---
 
+const SOUND_NAMES = ["boom0", "boom1", "boom2", "crackle", "whistle", "launch"]
+
+
 func _process(delta):
+	if warm_thread != null and not warm_thread.is_alive():
+		var made = warm_thread.wait_to_finish()
+		warm_thread = null
+		for name in made.keys():
+			if not res.has("sound_" + name):
+				res["sound_" + name] = made[name]
 	if events.empty() and live.empty() and sounds_due.empty():
 		clock = 0.0 # keeps the numbers small between shows
+		_warm_sounds()
 		return
 	clock += delta
 	var parent = _parent()
@@ -249,6 +263,32 @@ func _process(delta):
 				piece.light.light_energy = max(0.0, piece.light_energy * (1.0 - piece.t / 0.7))
 		i -= 1
 	_play_due()
+	_update_sound_volumes()
+
+
+# while nothing is firing and there are launchers here (or in the preview), the sounds are made on a background
+# thread (a boom takes ~0.1 s to work out), so the first show neither stalls nor waits
+func _warm_sounds():
+	if warm_thread != null or muted or (preview_root == null and (map == null or not map.has_launchers())):
+		return
+	var missing = []
+	for name in SOUND_NAMES:
+		if not res.has("sound_" + name):
+			missing.append(name)
+	if missing.empty():
+		return
+	warm_thread = Thread.new()
+	if warm_thread.start(self, "_warm_work", missing) != OK:
+		warm_thread = null
+
+
+func _warm_work(names):
+	var made = {}
+	for name in names:
+		var samples = _samples(name)
+		if samples != null:
+			made[name] = to_stream(samples)
+	return made
 
 
 func _parent():
@@ -366,7 +406,7 @@ func _burst(apex, s, seed_r):
 		lights += 1
 	live.append(piece)
 	var pitch = clamp(1.25 - radius / 45.0, 0.6, 1.25) * rng.randf_range(0.92, 1.08)
-	_sound("boom", apex, clamp(-4.0 + radius * 0.3, -4.0, 4.0), pitch, 0.0)
+	_sound("boom%d" % (rng.randi() % BOOM_VARIANTS), apex, clamp(-4.0 + radius * 0.3, -4.0, 4.0), pitch, 0.0)
 	if (fx & FX_CRACKLE) != 0:
 		_sound("crackle", apex, -3.0, rng.randf_range(0.9, 1.1), life * 0.5)
 
@@ -722,7 +762,9 @@ func _play(name, pos, db, pitch):
 			break
 	if player == null:
 		if players.size() < SOUND_PLAYERS:
-			player = AudioStreamPlayer.new() if preview_root != null else AudioStreamPlayer3D.new()
+			# not positional (Fayt: louder or quieter with distance, but the same whichever way the camera faces), so
+			# a plain player whose volume is worked out from the distance (see _distance_db)
+			player = AudioStreamPlayer.new()
 			player.bus = "SFX"
 			fw_root.add_child(player)
 			players.append(player)
@@ -730,33 +772,61 @@ func _play(name, pos, db, pitch):
 			return # too many at once: this one is lost in the noise anyway
 	player.stream = stream
 	player.pitch_scale = pitch
-	if preview_root != null:
-		player.volume_db = db - 8.0
-	else:
-		player.unit_db = db
-		player.max_db = 3.0
-		player.unit_size = 30.0 if name in ["boom", "crackle"] else 10.0
-		player.max_distance = 450.0
-		player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
-		player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
-		player.global_transform = Transform(Basis(), pos)
+	var unit = 30.0 if name.begins_with("boom") or name == "crackle" else 10.0
+	player.set_meta("fw_sound", [pos, db, unit])
+	player.volume_db = _distance_db(pos, db, unit)
 	player.play()
+
+
+# loudness from the distance between the sound and this player's camera only: full (db) within `unit` meters, then
+# 6 dB quieter for every doubling of the distance (like real sound), at most +3 dB, fading out to silence at
+# SOUND_MAX_DISTANCE. The preview plays its sounds a bit quieter and with no distance.
+const SOUND_MAX_DISTANCE = 450.0
+
+
+func _distance_db(pos, db, unit):
+	if preview_root != null:
+		return db - 8.0
+	var cam = _camera()
+	if cam == null:
+		return db
+	var dist = cam.global_transform.origin.distance_to(pos)
+	var v = db + 20.0 * log(unit / max(dist, 0.1)) / log(10.0)
+	v = min(v, db + 3.0)
+	if dist > SOUND_MAX_DISTANCE * 0.8:
+		v -= 60.0 * clamp((dist - SOUND_MAX_DISTANCE * 0.8) / (SOUND_MAX_DISTANCE * 0.2), 0.0, 1.0)
+	return max(v, -80.0)
+
+
+# the camera moves while a sound plays: keep each playing sound's loudness right for where it is now
+func _update_sound_volumes():
+	for p in players:
+		if is_instance_valid(p) and p.playing and p.has_meta("fw_sound"):
+			var m = p.get_meta("fw_sound")
+			p.volume_db = _distance_db(m[0], m[1], m[2])
 
 
 func _stream(name):
 	if res.has("sound_" + name):
 		return res["sound_" + name]
-	var samples = null
-	match name:
-		"boom": samples = make_boom()
-		"crackle": samples = make_crackle()
-		"whistle": samples = make_whistle()
-		"launch": samples = make_launch()
+	var samples = _samples(name)
 	if samples == null:
 		return null
 	var stream = to_stream(samples)
 	res["sound_" + name] = stream
 	return stream
+
+
+# the samples of a sound by name (static: also runs on the warm-up thread)
+static func _samples(name):
+	match name:
+		"boom0": return make_boom(0)
+		"boom1": return make_boom(1)
+		"boom2": return make_boom(2)
+		"crackle": return make_crackle()
+		"whistle": return make_whistle()
+		"launch": return make_launch()
+	return null
 
 
 static func to_stream(samples):
@@ -775,27 +845,97 @@ static func to_stream(samples):
 	return stream
 
 
-# a deep thump with a crack on top and a rumbling tail
-static func make_boom():
+# The boom, built to match a real recording (4 bursts, measured 2026-12-15): most energy at 150-500 Hz, a snap and a
+# 0.6-2.5 kHz crack in the first ~30 ms, near full level for 20 ms, a body held to ~0.1 s, -23 dB by 0.4 s, then a low
+# rumble tail to ~1.5 s, and one soft dark echo 0.34-0.48 s in (Fayt: "those echoes are too hard ... only have one
+# echo"; approved 2026-12-15). Prototype: tests/boom.py in the sandbox, same code line for line.
+const BOOM_ENV = [[0.0, 0.0], [0.02, -1.0], [0.05, -8.0], [0.10, -8.0], [0.15, -10.5], [0.22, -12.0], [0.30, -17.5],
+	[0.40, -23.0], [0.60, -28.0], [0.80, -31.5], [1.00, -31.0], [1.20, -33.5], [1.50, -37.0], [1.85, -60.0]]
+const BOOM_VARIANTS = 3
+
+
+static func _lp(hz):
+	return 1.0 - exp(-TAU * hz / SOUND_RATE)
+
+
+static func make_boom(variant = 0):
 	var rng = RandomNumberGenerator.new()
-	rng.seed = 4242
-	var n = int(SOUND_RATE * 2.0)
+	rng.seed = 4242 + variant * 7919
+	var n = int(SOUND_RATE * 1.9)
 	var out = []
 	out.resize(n)
-	var low = 0.0
-	var low2 = 0.0
-	var phase = 0.0
+	var b_lo = 0.0
+	var b_lo2 = 0.0
+	var b_lo3 = 0.0
+	var b_hi = 0.0
+	var b_hi2 = 0.0
+	var c_lp = 0.0
+	var c_lp2 = 0.0
+	var c_lp3 = 0.0
+	var c_hp = 0.0
+	var r1 = 0.0
+	var r2 = 0.0
+	var r_hp = 0.0
+	var flut = 0.0
+	var a_body_lo = _lp(470.0)
+	var a_body_hi = _lp(125.0)
+	var a_rum = _lp(150.0)
+	var a_rum_hp = _lp(62.0)
+	var a_flut = _lp(14.0)
+	var a_crack_lp = _lp(2300.0)
+	var a_crack_hp = _lp(600.0)
+	var crack_tau = 0.009 * rng.randf_range(0.8, 1.2)
+	var echo_t = rng.randf_range(0.34, 0.48)
+	var echo_amp = db2linear(rng.randf_range(-21.0, -18.0))
+	var echo_tau = rng.randf_range(0.07, 0.1)
+	var snap_tau = 0.0016
+	var k = 0
+	var sat = tanh(1.6)
+	var peak = 0.0001
 	for i in range(n):
 		var t = float(i) / SOUND_RATE
-		var noise = rng.randf_range(-1.0, 1.0)
-		low += (noise - low) * 0.06
-		low2 += (low - low2) * 0.08
-		phase += TAU * (34.0 + 46.0 * exp(-t * 9.0)) / SOUND_RATE
-		var thump = sin(phase) * exp(-t * 3.2) * 0.9
-		var crack = noise * exp(-t * 60.0) * 0.6
-		var body = low * 3.0 * exp(-t * 2.4)
-		var rumble = low2 * 9.0 * exp(-t * 1.3) * min(t * 8.0, 1.0)
-		out[i] = thump + crack + body + rumble
+		var w = rng.randf_range(-1.0, 1.0)
+		# body: a band around 130-450 Hz
+		b_lo += (w - b_lo) * a_body_lo
+		b_lo2 += (b_lo - b_lo2) * a_body_lo
+		b_lo3 += (b_lo2 - b_lo3) * a_body_lo
+		b_hi += (b_lo3 - b_hi) * a_body_hi
+		b_hi2 += ((b_lo3 - b_hi) - b_hi2) * a_body_hi
+		var body = ((b_lo3 - b_hi) - b_hi2) * 7.5
+		# crack: a 600-2500 Hz band, gone in ~30 ms
+		c_lp += (w - c_lp) * a_crack_lp
+		c_lp2 += (c_lp - c_lp2) * a_crack_lp
+		c_lp3 += (c_lp2 - c_lp3) * a_crack_lp
+		c_hp += (c_lp3 - c_hp) * a_crack_hp
+		var band = (c_lp3 - c_hp) * 1.3
+		var crack = band * 0.9 * exp(-t / crack_tau)
+		var air = band * 0.22 + (w - c_lp) * 0.012
+		# rumble: 60-150 Hz, more of it as the tail goes on
+		r1 += (w - r1) * a_rum
+		r2 += (r1 - r2) * a_rum
+		r_hp += (r2 - r_hp) * a_rum_hp
+		var rumble = (r2 - r_hp) * 4.6 * min(1.0, 0.12 + t * 1.8)
+		# the tail flutters (the sound rolling round the hills)
+		flut += (rng.randf_range(-1.0, 1.0) - flut) * a_flut
+		var flutter = 1.0 + flut * 2.2 * min(1.0, t * 3.0)
+		while k < BOOM_ENV.size() - 2 and t > BOOM_ENV[k + 1][0]:
+			k += 1
+		var e = -80.0
+		if t <= BOOM_ENV[BOOM_ENV.size() - 1][0]:
+			var a = BOOM_ENV[k]
+			var b = BOOM_ENV[k + 1]
+			e = a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])
+		var amp = db2linear(e)
+		var echo = 0.0
+		if t >= echo_t and t < echo_t + 0.5:
+			var u = t - echo_t
+			echo = (band * 0.12 + body * 0.9) * echo_amp * min(1.0, u / 0.025) * exp(-u / echo_tau)
+		var snap = (c_lp2 + w * 0.02) * exp(-t / snap_tau)
+		var v = tanh(((body * flutter + rumble + air) * amp + crack + echo + snap) * 1.6) / sat
+		out[i] = v
+		peak = max(peak, abs(v))
+	for i in range(n):
+		out[i] = out[i] * 0.95 / peak
 	return out
 
 

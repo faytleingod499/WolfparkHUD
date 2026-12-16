@@ -1,3 +1,8 @@
+## 1.26.0
+- New fireworks explosion sound, built to match a real recording: a sharp snap, a mid-low thud, one soft echo and a rumbling tail (three variations).
+- Fireworks sounds get quieter with distance but no longer pan with the camera: the same whichever way you face.
+- The sounds are made in the background while there are launchers on the island, so the first show doesn't stutter.
+
 ## 1.25.1
 - Fireworks effects are read as on/off boxes, so effects added in later versions can't turn every effect on in this one. Effects this version doesn't know are kept when a launcher is saved from it.
 
