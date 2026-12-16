@@ -210,7 +210,7 @@ func busy():
 
 # --- every frame ---
 
-const SOUND_NAMES = ["boom0", "boom1", "boom2", "crackle", "whistle", "launch"]
+const SOUND_NAMES = ["boom0", "boom1", "boom2", "crackle0", "crackle1", "crackle2", "whistle", "launch"]
 
 
 func _process(delta):
@@ -408,7 +408,7 @@ func _burst(apex, s, seed_r):
 	var pitch = clamp(1.25 - radius / 45.0, 0.6, 1.25) * rng.randf_range(0.92, 1.08)
 	_sound("boom%d" % (rng.randi() % BOOM_VARIANTS), apex, clamp(-4.0 + radius * 0.3, -4.0, 4.0), pitch, 0.0)
 	if (fx & FX_CRACKLE) != 0:
-		_sound("crackle", apex, -3.0, rng.randf_range(0.9, 1.1), life * 0.5)
+		_sound("crackle%d" % (rng.randi() % CRACKLE_VARIANTS), apex, -3.0, rng.randf_range(0.9, 1.1), life * 0.5)
 
 
 # which way the burst's shape faces: rings tilt any way, hearts and stars stand up facing this player's camera
@@ -772,7 +772,7 @@ func _play(name, pos, db, pitch):
 			return # too many at once: this one is lost in the noise anyway
 	player.stream = stream
 	player.pitch_scale = pitch
-	var unit = 30.0 if name.begins_with("boom") or name == "crackle" else 10.0
+	var unit = 30.0 if name.begins_with("boom") or name.begins_with("crackle") else 10.0
 	player.set_meta("fw_sound", [pos, db, unit])
 	player.volume_db = _distance_db(pos, db, unit)
 	player.play()
@@ -823,7 +823,9 @@ static func _samples(name):
 		"boom0": return make_boom(0)
 		"boom1": return make_boom(1)
 		"boom2": return make_boom(2)
-		"crackle": return make_crackle()
+		"crackle0": return make_crackle(0)
+		"crackle1": return make_crackle(1)
+		"crackle2": return make_crackle(2)
 		"whistle": return make_whistle()
 		"launch": return make_launch()
 	return null
@@ -939,11 +941,18 @@ static func make_boom(variant = 0):
 	return out
 
 
-# popping and fizzing, thinning out
-static func make_crackle():
+# The crackle (approved 2026-12-15, "version B is pretty good"): the original timing and click, every pop its own
+# size (small = short and bright, big = deeper with a longer thump), a sharp snap at each start, no saturation, and a
+# faint outdoor ring (4 damped echoes at 31/47/72/113 ms). Prototype: tools/firework_crackle_prototype.py.
+const CRACKLE_VARIANTS = 3
+const CRACKLE_ECHOES = [[0.031, 0.42, 0.35], [0.0473, 0.4, 0.3], [0.0719, 0.36, 0.25], [0.113, 0.3, 0.2]]
+const CRACKLE_SPACE = 0.45
+
+
+static func make_crackle(variant = 0):
 	var rng = RandomNumberGenerator.new()
-	rng.seed = 777
-	var n = int(SOUND_RATE * 1.8)
+	rng.seed = 777 + variant
+	var n = int(SOUND_RATE * 1.9)
 	var out = []
 	out.resize(n)
 	for i in range(n):
@@ -952,15 +961,71 @@ static func make_crackle():
 	while t < 1.7:
 		var start = int(t * SOUND_RATE)
 		var amp = rng.randf_range(0.3, 1.0) * (1.0 - t / 1.8)
-		var length = int(rng.randf_range(0.002, 0.006) * SOUND_RATE)
+		var size = rng.randf()
+		# the snap, then the original click (high-passed noise)
+		if start + 1 < n:
+			var sgn = 1.0 if rng.randf() < 0.5 else -1.0
+			out[start] += sgn * amp * 0.9
+			out[start + 1] -= sgn * amp * 0.45
+		var length = int(rng.randf_range(0.0015, 0.005) * SOUND_RATE)
 		var last = 0.0
 		for k in range(length):
 			if start + k >= n:
 				break
 			var v = rng.randf_range(-1.0, 1.0)
-			out[start + k] += (v - last) * amp * (1.0 - float(k) / length) # high-passed noise
+			out[start + k] += (v - last) * amp * 0.8 * pow(1.0 - float(k) / length, 1.3)
 			last = v
+		# the body and a low thump, their range and length set by the pop's size
+		var a_lo = _lp(3600.0 - 2400.0 * size)
+		var a_hi = _lp(260.0 - 170.0 * size)
+		var tau = (0.003 + 0.009 * size) * SOUND_RATE * rng.randf_range(0.8, 1.25)
+		var gain = 4.0 + 4.5 * size
+		var b_lo = _lp((420.0 - 220.0 * size) * rng.randf_range(0.85, 1.15))
+		var b_hi = _lp(110.0 - 50.0 * size)
+		var t_tau = (0.005 + 0.011 * size) * SOUND_RATE * rng.randf_range(0.8, 1.25)
+		var t_gain = (3.0 + 7.0 * size) * rng.randf_range(0.7, 1.2)
+		var lo = 0.0
+		var hi = 0.0
+		var q1 = 0.0
+		var q2 = 0.0
+		var qh = 0.0
+		for k in range(int(max(tau, t_tau) * 6)):
+			var j = start + k
+			if j >= n:
+				break
+			var w = rng.randf_range(-1.0, 1.0)
+			lo += (w - lo) * a_lo
+			hi += (lo - hi) * a_hi
+			q1 += (w - q1) * b_lo
+			q2 += (q1 - q2) * b_lo
+			qh += (q2 - qh) * b_hi
+			out[j] += amp * ((lo - hi) * gain * exp(-k / tau) + (q2 - qh) * t_gain * exp(-k / t_tau))
 		t += rng.randf_range(0.004, 0.03) * (1.0 + t * 1.5)
+	# the faint outdoor ring: damped echoes of the pops
+	var wet = []
+	wet.resize(n)
+	for i in range(n):
+		wet[i] = 0.0
+	for echo in CRACKLE_ECHOES:
+		var d = int(echo[0] * SOUND_RATE)
+		var fb = echo[1]
+		var dc = echo[2]
+		var buf = []
+		buf.resize(n)
+		var damp = 0.0
+		for i in range(n):
+			var x = out[i]
+			if i >= d:
+				damp += (buf[i - d] - damp) * dc
+				x += damp * fb
+			buf[i] = x
+			wet[i] += x - out[i]
+	var peak = 0.0001
+	for i in range(n):
+		out[i] = out[i] + wet[i] * CRACKLE_SPACE
+		peak = max(peak, abs(out[i]))
+	for i in range(n):
+		out[i] = out[i] * 0.95 / peak
 	return out
 
 

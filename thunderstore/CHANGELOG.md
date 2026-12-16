@@ -1,3 +1,6 @@
+## 1.27.0
+- New fireworks crackle: fuller pops, each its own size (small and bright to deep), a sharp snap on each, and a faint outdoor ring (three variations).
+
 ## 1.26.0
 - New fireworks explosion sound, built to match a real recording: a sharp snap, a mid-low thud, one soft echo and a rumbling tail (three variations).
 - Fireworks sounds get quieter with distance but no longer pan with the camera: the same whichever way you face.
