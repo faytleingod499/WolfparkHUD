@@ -1,3 +1,190 @@
 ## 1.28.0
-- Updated fireworks sounds: a new explosion, crackle and whistle, built from real fireworks recordings, each with a few variations.
-- Fireworks sounds get quieter with distance and sound the same whichever way you face.
+- New fireworks sounds, built from real fireworks recordings, each with a few variations:
+  - Explosion: a sharp snap, a mid-low thud, one soft echo and a rumbling tail.
+  - Crackle: fuller pops, each its own size, with a sharp snap and a faint outdoor ring.
+  - Whistle: a rich tone that falls in pitch, breathy at first, then a sudden stop with two quick echoes. It plays at its own pitch instead of being sped up for high rockets.
+- Fireworks sounds get quieter with distance but no longer pan with the camera: the same whichever way you face.
+- The sounds are made in the background while there are launchers on the island, so the first show doesn't stutter.
+
+## 1.25.1
+- Fireworks effects are read as on/off boxes, so effects added in later versions can't turn every effect on in this one. Effects this version doesn't know are kept when a launcher is saved from it.
+
+## 1.25.0
+- Fireworks. Admins place launchers with `!mapadd launcher` (they show in every theme). Stand next to one and press **L** to set it up: shape (peony, ring, willow, palm, heart, star, crossette), color with a slider (white at the left end), two colors / rainbow / random, height, burst size, sparks, burst time, rockets at once and their spread, volleys and the time between them, the start delay in shows, and effects (crackle, glitter trail, strobe, flash, whistle, falling glitter). A preview window keeps firing it as you change things. **Save** or **Save and fire**.
+- `!fireworks` starts a show from every launcher that joins shows (`!fireworks stop` ends it), `!fwfire <id>` fires one, and players can buy a show with wolf coins in the shop.
+- Everyone with the HUD sees the same rockets at the same moment; sounds are made in the game, and the boom arrives after the flash, as far away as it is.
+- The cloud button also turns fireworks off for you.
+
+## 1.24.2
+- Fixed the candy canes showing their inside (they looked hollow, like a concave tube, from every angle).
+
+## 1.24.1
+- The candy canes are one smooth piece now: the curve of the hook no longer looks broken, and the red and white stripes spiral smoothly round it.
+
+## 1.24.0
+- **Cloud button: turn the weather/theme off or on.** While the server has a seasonal theme on, a small cloud shows next to
+  the color button. Click it to turn off the snow, falling snow, decorations and snow crunch for you only (handy if your
+  game runs slowly with all the particles); click again to bring them back. Everyone else still sees them, and your
+  choice is remembered.
+
+## 1.23.6
+- Fixed the snow flickering in stripes when you're high up in the sky (the snow layer and the ground fought over which
+  one is in front far away).
+- Snowflakes are soft and round now, and the big distant flakes fade out when they drift close to the camera (they
+  looked like big white squares).
+
+## 1.23.5
+- A softer snow crunch: smooth, low and gentle, without the sharp clicks.
+
+## 1.23.4
+- The snow crunch now starts right away when you run onto the snow (it used to wait until you slowed down).
+
+## 1.23.3
+- Fixed the snow crunch not playing with Calico installed (Calico keeps the step sounds outside the player while they are not playing).
+
+## 1.23.2
+- The snow crunch footsteps are much deeper: lower pitch and a soft, low "pressed snow" sound under the crackles.
+
+## 1.23.1
+- The snow crunch footsteps are a little lower in pitch (deeper).
+
+## 1.23.0
+- **Snow crunch footsteps.** While the snow blanket is on, footsteps crunch when you (or anyone near you) walk on snow on
+  the main island: a few different crunches, with a short, lighter one for sprinting. It uses the game's own step timing,
+  position and sound volume, and goes back to the normal footstep on the chalk canvases, on steep ground, indoors and
+  when the snow is turned off.
+
+## 1.22.2
+- **Falling snow now shows in the game.** It looked for the camera in the wrong place (the game draws the world in its own
+  viewport), so it never followed you.
+- **Snow on the tree tops with Calico.** Calico's GPU instancing draws the trees, logs, rocks and benches in batches; those
+  now get snow too.
+- **The chalk canvases stay clear of snow**, so the chalk shows and you can draw on them.
+
+## 1.22.1
+- **Snowfall across the whole map.** Besides the close flakes around you, a wide layer of bigger flakes now falls across
+  about 160 m around you, so it snows everywhere you look, out to the fog.
+
+## 1.22.0
+- **Snow blanket.** In the winter and christmas themes the whole main island is covered in snow: the ground, paths,
+  roofs, benches, rocks and the tops of the tree canopies (the snow sways with the leaves). Steep sides, tree trunks and
+  cliffs keep their colors, the edges are patchy, the water stays open, and chalk canvases are left alone. The sky turns
+  a cooler winter white while it's on. The decorations only get snow on flat tops, so the Christmas trees stay green.
+  Admins turn it on or off with !mapsnow (needs the updated Map Themes plugin; it's on by default).
+- Fixed the falling snow sometimes not showing.
+
+## 1.21.0
+- **Seasonal map decorations.** On a server with the Map Themes plugin, a seasonal theme shows decorations on the main
+  island: Christmas trees, snowmen, presents and candy canes, plus gentle snowfall. Only players with this mod see them;
+  they're decorations only and have no collision. Admins place them with !mapadd and switch themes with !maptheme
+  (both in the ? list, with hints). The server sends them straight to each player, so nothing extra goes into the
+  Steam lobby data.
+
+## 1.20.1
+- **Recent changes: type the time.** The five time buttons are replaced by a small box: type 5m, 2h, 1d (minutes, hours, days) or
+  "all" (everything the server remembers, 48 hours) and press Enter or Show. It starts at 1h; anything that is not a time is put back.
+
+## 1.20.0
+- **Chalk menu: your saves fold away.** The "My saves (n of max)" line is now a button: click it to hide or show the list,
+  so a long list no longer pushes the rest of the menu off the screen. It remembers if it was folded.
+- **Chalk menu: Recent changes (admins).** A new section shows who changed the chalk in the last 15 minutes, hour, 6, 24 or
+  48 hours: each player with how many changes, on which canvases and how long ago (the server itself is listed too, for
+  admin clears and loads). The menu gets wider while it is open and the list scrolls.
+- **Easy roll back (admins).** Pick a player in the list, a time, and a canvas (or All), then **Check** (tells you in chat what
+  it would do, changes nothing) or **Roll back** (second click to confirm). Chalk that somebody else drew over afterwards is kept.
+  Needs the server's Chalk Observer plugin with the chalk history (and the new Cove.exe/Cove.dll).
+
+## 1.19.3
+- The folded wolf button is now 34x34, the same size as the folded button of the Plushie mod.
+
+## 1.19.2
+- The message colour bar is half as thick and the **Reset** button next to it is slimmer to match.
+- The folded wolf button is now the same size as the other small buttons (shield, ?, colour).
+
+## 1.19.1
+- **Message colour:** the slider now also reaches **white** (left end) and **black** (right end), next to the hue rainbow.
+  The default stays the server's sky blue.
+
+## 1.19.0
+- **Fold the panel:** click the `::` handle (without dragging) and the panel folds into a small wolf-face button in the
+  same spot. Drag the button to move it, click it to open the panel again. It remembers if it was folded.
+- **Chalk menu: Clear.** Admins get a small **Clear** button next to the canvas numbers that wipes the picked canvas
+  for everybody (second click to confirm). Needs the server's ClearChalk plugin.
+- **Message colour:** a small round swatch next to the **?** button opens a thin hue slider for the colour of server
+  messages in your own chat. The default stays the server's sky blue, **Reset** brings it back. Only new messages change.
+
+## 1.18.1
+- Admins: **Ban** in the player list now opens a box for the reason (optional). The Ban button in the box, or Enter, sends the
+  ban with the reason, which is written to bans.txt and shown in the Bans list. Click Ban again to close the box. The reason
+  is saved with any server, the Bans list needs the updated server.
+
+## 1.18.0
+- Admins get a **Bans** button at the top of the admin panel (shield) that shows the server's ban list from bans.txt,
+  newest first. Each ban has an **Unban** button (a second click confirms) and a **Reason** button to add or change the
+  reason shown under the name. Needs the updated server (it adds the hidden !banlist and !banreason commands); on an
+  older server the list says it got no answer.
+
+## 1.17.2
+- The HUD's hello to the server (used for buffs) is only sent to servers that understand it, once on arrival and then every
+  5 minutes instead of every 30 seconds. It no longer fills the server console or gets "Command not found" from older servers.
+
+## 1.17.1
+- Hover over an item in the Buy menu to read what it does (buffs, meteor, rain cloud...). The server supplies the text,
+  so it needs the updated Feed plugin; with an older one the Buy menu looks as before.
+
+## 1.17.0
+- Buffs in the Buy menu: the server can now sell the game's own drink effects (Speed Drink, Speed Burst, Lucky Catch, Big
+  Catch, Deluxe Catch with extra XP, Bouncy, Mega Bounce). They work exactly like the drinks, for the same time, but need
+  no item, and they are never saved. The HUD tells the server it can apply them; players on an older HUD are not sold
+  buffs. Needs the updated Feed plugin on the server.
+
+## 1.16.5
+- Admin panel: the list now starts with "Players online: N", the total number of players on the server (you included).
+
+## 1.16.4
+- Catch coins: every fish you catch earns wolf coins on Wolf Park, by quality: Normal 1, Shining 2, Glistening 3,
+  Opulent 4, Radiant 5, Alpha 6. The HUD tells the server what quality you caught; the server checks that it saw you
+  land that fish and pays each catch once. Needs a server with catch coins turned on.
+
+## 1.16.3
+- The command list is in alphabetical order.
+- Clicking a command sends it to the server right away, no typing. Commands that need more (a player, an amount, a
+  name...) open a small box under them with a hint of what to type; press Enter or Send.
+- Commands that affect everyone (exit, clearchalk, clearoutside, reloadplugins, ban, say) are red and need a second
+  click.
+
+## 1.16.2
+- The command list is more compact: a smaller font, at most a few rows tall (less near the bottom of the screen) with
+  a scrollbar, and every command is a button you can click to type it in chat.
+
+## 1.16.1
+- New **?** button left of the title (next to the admin shield for admins): a list of every command you can use on
+  the server, with what it does. Click a command to have it typed in chat for you.
+- It asks the server with !help in the background and shows the answer in the list instead of in chat, so it works
+  without any server update.
+
+## 1.15.0
+- New **Chalk** button: a menu for your chalk saves. Pick a canvas (it starts on the nearest one), type a name and
+  **Save**, or **Load**, **Share** or **Delete** any of your saves. Loading, deleting and saving over a save ask for a
+  second click. When someone shares a save with you, **Accept** and **Decline** show up in the menu.
+- Admins get an **All players** list in the Chalk menu: everyone who has saves, online or not. Click a name to see
+  their drawings and load or delete them.
+- Needs the updated Chalk Saves plugin on the server.
+
+## 1.14.3
+- New description: the player panel for Ether's Wolf Park.
+
+## 1.14.2
+- The mod has its own GitHub repository now: https://github.com/faytleingod499/WolfparkHUD
+- Released under the MIT License: you're free to copy, change and share your own versions.
+
+## 1.14.1
+- The description now notes that this mod was created with the assistance of AI.
+
+## 1.14.0
+- Admins get a shield button left of the title. It opens a list of everyone on the server (except the host)
+  under the panel, with **Kick** and **Ban** beside each name. Ban asks for a second click. Uses the
+  server's own kick and ban commands.
+
+## 1.13.1
+- First Thunderstore release.
