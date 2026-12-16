@@ -1,3 +1,6 @@
+## 1.28.0
+- New fireworks whistle, shaped after a real recording: a rich tone falling from about 3.9 to 3.1 kHz, breathy at first, steady, then a sudden stop with two quick echoes (three variations). It now plays at its own pitch instead of being sped up for high rockets.
+
 ## 1.27.0
 - New fireworks crackle: fuller pops, each its own size (small and bright to deep), a sharp snap on each, and a faint outdoor ring (three variations).
 

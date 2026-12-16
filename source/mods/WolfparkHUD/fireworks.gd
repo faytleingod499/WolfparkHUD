@@ -210,7 +210,7 @@ func busy():
 
 # --- every frame ---
 
-const SOUND_NAMES = ["boom0", "boom1", "boom2", "crackle0", "crackle1", "crackle2", "whistle", "launch"]
+const SOUND_NAMES = ["boom0", "boom1", "boom2", "crackle0", "crackle1", "crackle2", "whistle0", "whistle1", "whistle2", "launch"]
 
 
 func _process(delta):
@@ -336,7 +336,8 @@ func _launch(pos, s, seed_r, r):
 		"apex": pos + dir * height, "settings": s, "seed": seed_r, "burst_done": false})
 	_sound("launch", pos, -9.0, rng.randf_range(0.9, 1.15), 0.0)
 	if (s[F_EFFECTS] & FX_WHISTLE) != 0:
-		_sound("whistle", pos + dir * height * 0.5, -6.0, clamp(1.6 / max(climb, 0.5), 0.75, 1.5), 0.05)
+		# at its own pitch (speeding it up to fit the climb made high rockets shrill), a little different each time
+		_sound("whistle%d" % (rng.randi() % WHISTLE_VARIANTS), pos + dir * height * 0.5, -6.0, rng.randf_range(0.96, 1.04), 0.05)
 
 
 func _burst(apex, s, seed_r):
@@ -826,7 +827,9 @@ static func _samples(name):
 		"crackle0": return make_crackle(0)
 		"crackle1": return make_crackle(1)
 		"crackle2": return make_crackle(2)
-		"whistle": return make_whistle()
+		"whistle0": return make_whistle(0)
+		"whistle1": return make_whistle(1)
+		"whistle2": return make_whistle(2)
 		"launch": return make_launch()
 	return null
 
@@ -1029,20 +1032,122 @@ static func make_crackle(variant = 0):
 	return out
 
 
-# rising whistle
-static func make_whistle():
+# The whistle (approved 2026-12-15, "thats actually pretty good"), shaped after Fayt's second recording: falls from
+# ~3.9 kHz to ~3.1 kHz in half a second then holds, no vibrato (only a tiny unsteadiness), a rich tone (2nd and 3rd
+# overtones that shift as it plays), breathy at first and purer later, a light short room reverb, the same volume
+# throughout, then it stops suddenly; two echoes of its last stretch within a second (the first right at the stop at
+# half volume, a bounce ~0.33 s later ~11 dB quieter and darker, both fading, slightly blurred).
+# Prototype: tools/firework_whistle_prototype.py.
+const WHISTLE_VARIANTS = 3
+const WHISTLE_ROOM = [[0.0113, 0.3, 0.5], [0.0179, 0.28, 0.45], [0.0261, 0.25, 0.4], [0.0377, 0.22, 0.35]]
+const WHISTLE_BLUR = [[0.019, 0.4], [0.031, 0.35], [0.047, 0.3]]
+
+
+# damped feedback echoes of `src` (a comb per delay), the echoes only
+static func _combs(src, delays, with_damp):
+	var n = src.size()
+	var wet = []
+	wet.resize(n)
+	for i in range(n):
+		wet[i] = 0.0
+	for e in delays:
+		var d = int(e[0] * SOUND_RATE)
+		var fb = e[1]
+		var dc = e[2] if with_damp else 1.0  # without damping: plain repeats
+		var buf = []
+		buf.resize(n)
+		var damp = 0.0
+		for i in range(n):
+			var x = src[i]
+			if i >= d:
+				damp += (buf[i - d] - damp) * dc
+				x += damp * fb
+			buf[i] = x
+			wet[i] += x - src[i]
+	return wet
+
+
+static func make_whistle(variant = 0):
 	var rng = RandomNumberGenerator.new()
-	rng.seed = 99
-	var n = int(SOUND_RATE * 1.6)
+	rng.seed = 99 + variant
+	var n = int(SOUND_RATE * 2.4)
 	var out = []
 	out.resize(n)
-	var phase = 0.0
 	for i in range(n):
+		out[i] = 0.0
+	var f_end = 3130.0 * rng.randf_range(0.95, 1.05)
+	var f_start = f_end + 850.0 * rng.randf_range(0.9, 1.12)
+	var hold = 1.15 * rng.randf_range(0.92, 1.08)
+	var cut = int(hold * SOUND_RATE)
+	var phase = 0.0
+	var h2_mod = 0.0
+	var h3_mod = 0.0
+	var a_hmod = _lp(5.0)
+	var drift = 0.0
+	var a_drift = _lp(3.0)
+	var y1 = 0.0
+	var y2 = 0.0
+	var h_lp = 0.0
+	var a_hiss = _lp(7000.0)
+	for i in range(cut):
 		var t = float(i) / SOUND_RATE
-		var f = 900.0 * pow(2.6, t / 1.6) + sin(t * 38.0) * 25.0
+		drift += (rng.randf_range(-1.0, 1.0) - drift) * a_drift
+		var f = f_end + (f_start - f_end) * exp(-t / 0.21) + 18.0 * drift * min(1.0, t / 0.4)
 		phase += TAU * f / SOUND_RATE
-		var env = min(t / 0.08, 1.0) * min((1.6 - t) / 0.12, 1.0)
-		out[i] = (sin(phase) * 0.8 + rng.randf_range(-0.12, 0.12)) * env
+		h2_mod += (rng.randf_range(-1.0, 1.0) - h2_mod) * a_hmod
+		h3_mod += (rng.randf_range(-1.0, 1.0) - h3_mod) * a_hmod
+		var tone = sin(phase) + 0.3 * (1.0 + 2.2 * h2_mod) * sin(2.0 * phase + 0.7) + 0.12 * (1.0 + 2.2 * h3_mod) * sin(3.0 * phase + 1.9)
+		# breath: noise through a resonator that follows the pitch, strong at first and fading
+		var r = 0.985
+		var c = 2.0 * r * cos(TAU * f / SOUND_RATE)
+		var w = rng.randf_range(-1.0, 1.0)
+		var y = w + c * y1 - r * r * y2
+		y2 = y1
+		y1 = y
+		var airy = 0.15 + 0.85 * exp(-t / 0.35)
+		var breath = y * 0.014 * (1.0 + 12.0 * airy)
+		h_lp += (w - h_lp) * a_hiss
+		var hiss = h_lp * 0.04 * (0.5 + 1.5 * airy)
+		var env = min(1.0, t / 0.04) * clamp((hold - t) / 0.008, 0.0, 1.0)
+		out[i] = env * (tone * 0.55 + breath + hiss)
+	# the light, short room reverb over the whistle
+	var room = _combs(out, WHISTLE_ROOM, true)
+	for i in range(n):
+		out[i] += room[i] * 0.3
+	# two echoes of its last stretch: right at the stop (half volume, clear), then a darker bounce
+	var seg_len = int(0.55 * SOUND_RATE)
+	var tail = out.slice(cut - seg_len, cut - 1)
+	var bounce_t = 0.0
+	var gain_db = -6.0
+	var cutoff = 9000.0
+	for b in range(2):
+		var start = cut + int(bounce_t * SOUND_RATE)
+		var a_lp = _lp(cutoff)
+		var lp = 0.0
+		var g = db2linear(gain_db)
+		var fade = (0.01 if b == 0 else 0.12) * SOUND_RATE
+		for k in range(seg_len):
+			var j = start + k
+			if j >= n:
+				break
+			lp += (tail[k] - lp) * a_lp
+			out[j] += lp * g * min(1.0, k / fade) * exp(-k / (0.2 * SOUND_RATE)) * min(1.0, (seg_len - k) / (0.06 * SOUND_RATE))
+		bounce_t += rng.randf_range(0.3, 0.36)
+		gain_db -= rng.randf_range(10.0, 12.0)
+		cutoff = 2600.0 if b == 0 else cutoff * 0.7
+	# blur the echoes a little (not the whistle)
+	var echoes = []
+	echoes.resize(n)
+	for i in range(n):
+		echoes[i] = out[i] if i > cut else 0.0
+	var blur = _combs(echoes, WHISTLE_BLUR, false)
+	var peak = 0.0001
+	for i in range(n):
+		if i >= cut:
+			out[i] += blur[i] * 0.5
+		peak = max(peak, abs(out[i]))
+	for i in range(n):
+		out[i] = out[i] * 0.95 / peak
 	return out
 
 
