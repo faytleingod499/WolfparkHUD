@@ -1,6 +1,3 @@
-## 1.25.2
-- Writes a short note in the game log when a map list arrives, when the map is built, and when the fireworks launcher prompt's conditions change, to trace launchers that don't appear.
-
 ## 1.25.1
 - Fireworks effects are read as on/off boxes, so effects added in later versions can't turn every effect on in this one. Effects this version doesn't know are kept when a launcher is saved from it.
 

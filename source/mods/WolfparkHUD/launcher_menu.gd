@@ -86,33 +86,7 @@ func _process(delta):
 				_restart_preview()
 
 
-var _noted = ""
-
-
-# a note in the game log when the prompt's conditions change (admin, launchers known, the nearest one)
-func _note_state():
-	if hud == null or hud.map_themes == null:
-		return
-	var nearest = "none"
-	var players = get_tree().get_nodes_in_group("controlled_player")
-	if not players.empty():
-		var pos = players[0].global_transform.origin
-		var best = -1.0
-		for item in hud.map_themes.items:
-			if item[0] == MapThemesScript.KIND_LAUNCHER:
-				var d = Vector2(item[1].x - pos.x, item[1].z - pos.z).length()
-				if best < 0 or d < best:
-					best = d
-					nearest = "%d at %.0f m" % [item[4], d]
-	var state = "active %s, admin %s, launchers %d, nearest %s" % [str(hud.active), str(hud.is_admin), hud.map_themes._count_launchers(), nearest]
-	var short = state.left(state.find(", nearest")) + (", near" if _near() != null else ", not near")
-	if short != _noted:
-		_noted = short
-		print("[WolfparkHUD] launcher prompt: " + state)
-
-
 func _check():
-	_note_state()
 	var near = _near()
 	if open_id != -1:
 		# the launcher was removed, or the admin is no longer one: close
