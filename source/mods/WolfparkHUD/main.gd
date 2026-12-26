@@ -31,6 +31,8 @@ var launcher_menu = null # the admin menu for a fireworks launcher (launcher_men
 var map_themes = null # seasonal map decorations from the server (mapthemes.gd)
 var layer
 var panel
+var panel_scroll # holds the whole column: scrolls when the panel would run off the bottom of the screen
+var panel_column
 var grip
 var coin_label
 var feeds_label
@@ -309,10 +311,25 @@ func _build_ui():
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(margin)
 
+	# everything sits in a scroll box: it is only as tall as the contents, but never taller than the room under the
+	# panel, and shows a scrollbar when the contents are taller (see _fit_panel)
+	panel_scroll = ScrollContainer.new()
+	panel_scroll.scroll_horizontal_enabled = false
+	panel_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	margin.add_child(panel_scroll)
+	var panel_bar = panel_scroll.get_v_scrollbar()
+	panel_bar.add_stylebox_override("scroll", _glass(Color(0, 0, 0, 0.25), Color(0.55, 1.0, 1.0, 0.25), 4, 0))
+	panel_bar.add_stylebox_override("scroll_focus", _glass(Color(0, 0, 0, 0.25), Color(0.55, 1.0, 1.0, 0.25), 4, 0))
+	panel_bar.add_stylebox_override("grabber", _glass(Color(0.3, 1.0, 1.0, 0.35), Color(0.8, 1.0, 1.0, 0.6), 4, 0))
+	panel_bar.add_stylebox_override("grabber_highlight", _glass(Color(0.3, 1.0, 1.0, 0.55), Color(0.8, 1.0, 1.0, 0.9), 4, 0))
+	panel_bar.add_stylebox_override("grabber_pressed", _glass(Color(0.3, 1.0, 1.0, 0.7), Color(0.8, 1.0, 1.0, 1.0), 4, 0))
+
 	var column = VBoxContainer.new()
 	column.add_constant_override("separation", 4)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_child(column)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_scroll.add_child(column)
+	panel_column = column
 
 	# top: the drag grip, the title on the left, the coins and the times fed on the right
 	var row = HBoxContainer.new()
@@ -1174,6 +1191,8 @@ func _refresh():
 	else:
 		feed_bar.visible = false
 
+	_fit_panel()
+
 	# the gamble row only exists when the server has gambling
 	var gamble_on = gamble_max > 0
 	bet_field.visible = gamble_on
@@ -1185,7 +1204,15 @@ func _refresh():
 	buy_button.disabled = now < buy_ready_at
 	shop_panel.visible = shop_open and shop_items.size() > 0
 	if shop_panel.visible:
-		shop_panel.rect_position = panel.rect_position + Vector2(0, panel.rect_size.y + 4)
+		var screen = get_viewport().get_visible_rect().size
+		var below = panel.rect_position + Vector2(0, panel.rect_size.y + 4)
+		if below.y + shop_panel.rect_size.y > screen.y - 4:
+			# no room under the panel: beside it instead (left if the right side is off screen)
+			var beside = Vector2(panel.rect_position.x + panel.rect_size.x + 4, panel.rect_position.y)
+			if beside.x + shop_panel.rect_size.x > screen.x:
+				beside.x = panel.rect_position.x - shop_panel.rect_size.x - 4
+			below = Vector2(max(0, beside.x), clamp(beside.y, 0, max(0, screen.y - shop_panel.rect_size.y - 4)))
+		shop_panel.rect_position = below
 		for button in shop_box.get_children():
 			var price = button.get_meta("price")
 			button.text = str(button.get_meta("label")) + "  -  " + str(price)
@@ -2885,6 +2912,23 @@ func _rebuild_help():
 
 
 # as tall as the list, but never more than HELP_MAX_HEIGHT or past the bottom of the screen
+# The panel grows with whatever is open (chalk menu, admin lists, colors...). When it would reach the bottom of the
+# screen the contents get a scrollbar instead: the scroll box is as tall as the contents, but at most as tall as the
+# room between the top of the panel and the bottom of the screen.
+func _fit_panel():
+	if panel_scroll == null or not panel.visible or not panel.is_inside_tree():
+		return
+	var content = panel_column.get_combined_minimum_size().y
+	# the margins of the panel around the scroll box, the border, and a little air at the bottom of the screen
+	var room = get_viewport().get_visible_rect().size.y - panel.rect_position.y - 12 - 10
+	var height = floor(clamp(content, 0, max(120, room)))
+	if abs(panel_scroll.rect_min_size.y - height) >= 1:
+		panel_scroll.rect_min_size = Vector2(0, height)
+		panel.rect_size = Vector2() # shrink or grow to fit
+	if content <= height:
+		panel_scroll.scroll_vertical = 0
+
+
 func _fit_help():
 	var content = help_list.get_combined_minimum_size().y
 	var room = HELP_MAX_HEIGHT

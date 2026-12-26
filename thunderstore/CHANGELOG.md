@@ -1,3 +1,7 @@
+## 1.28.1
+- The panel now gets a scrollbar when it would reach the bottom of the screen (for example with the Chalk menu or the admin lists open). Scroll with the mouse wheel or drag the bar.
+- The Buy menu moves beside the panel when there is no room under it.
+
 ## 1.28.0
 - New fireworks sounds, built from real fireworks recordings, each with a few variations:
   - Explosion: a sharp snap, a mid-low thud, one soft echo and a rumbling tail.
