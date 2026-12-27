@@ -1,3 +1,6 @@
+## 1.30.1
+- Fireworks launcher menu: the start delay is now three separate boxes for hours, minutes and seconds (minutes and seconds stop at 59, hours at 1; the total is at most one hour). Replaces the single text box of 1.30.0.
+
 ## 1.30.0
 - Fireworks launcher menu: the start delay is now a text box. Type 90, 90s, 5m, 1h30m, 1:30:00 and so on (a bare number is seconds, up to one hour).
 - Players who join or rejoin (for example after a crash) while a fireworks show is going now catch up with it: the server sends the running show with how far along it is, rockets that already flew are skipped and the rest fire in step with everyone else, without restarting the show. Needs the updated Map Themes plugin.

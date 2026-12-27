@@ -45,7 +45,9 @@ var preview_world = null
 var preview_camera = null
 var engine = null
 var delay_label = null
-var delay_edit = null # the start delay as typed text
+var delay_hours = null # the start delay as three number boxes
+var delay_minutes = null
+var delay_seconds = null
 var drop_buttons = {} # field -> the drop-down's button (shape, shape mode)
 var drop_list = null # the open drop-down's list panel
 var drop_field = -1
@@ -568,8 +570,8 @@ func _show_settings():
 
 
 func _update_labels():
-	if delay_edit != null and not delay_edit.has_focus():
-		delay_edit.text = _edit_text(settings[FireworksScript.F_DELAY])
+	if delay_hours != null and not (delay_hours.has_focus() or delay_minutes.has_focus() or delay_seconds.has_focus()):
+		_fill_delay_boxes()
 	for row in ROWS:
 		var field = row[1]
 		var v = settings[field]
@@ -613,72 +615,6 @@ func _update_labels():
 
 
 
-# the delay box: "90", "90s", "5m", "1h30m", "1h 30m 10s", "1:30:00", "2.5 sec" ... a bare number is seconds; up to an hour.
-# Returns tenths of a second, or -1 when the text can't be read.
-static func parse_delay(text):
-	var t = text.strip_edges().to_lower().replace(",", " ")
-	if t == "":
-		return -1
-	if ":" in t:
-		var parts = t.split(":")
-		if parts.size() > 3:
-			return -1
-		var total = 0.0
-		for p in parts:
-			if not p.strip_edges().is_valid_float():
-				return -1
-			total = total * 60.0 + float(p)
-		return _delay_tenths(total)
-	# pairs of a number and the unit after it
-	var pairs = []
-	var number = ""
-	var unit = ""
-	t += " "
-	for k in range(t.length()):
-		var c = t[k]
-		if c in "0123456789.":
-			if unit != "" and number != "":
-				pairs.append([number, unit])
-				number = ""
-				unit = ""
-			elif unit != "" and number == "":
-				return -1
-			number += c
-		elif c == " ":
-			if number != "" and unit != "":
-				pairs.append([number, unit])
-				number = ""
-				unit = ""
-		else:
-			if number == "":
-				return -1
-			unit += c
-	if number != "":
-		pairs.append([number, unit])
-	if pairs.empty():
-		return -1
-	var seconds = 0.0
-	for pair in pairs:
-		if not pair[0].is_valid_float():
-			return -1
-		var per = _unit_seconds(pair[1])
-		if per < 0:
-			return -1
-		seconds += float(pair[0]) * per
-	return _delay_tenths(seconds)
-
-
-static func _unit_seconds(unit):
-	match unit:
-		"", "s", "sec", "secs", "second", "seconds":
-			return 1.0
-		"m", "min", "mins", "minute", "minutes":
-			return 60.0
-		"h", "hr", "hrs", "hour", "hours":
-			return 3600.0
-	return -1.0
-
-
 static func _delay_tenths(seconds):
 	return int(clamp(round(seconds * 10.0), 0, FireworksScript.FIELDS[FireworksScript.F_DELAY][2]))
 
@@ -711,48 +647,90 @@ func _make_delay_row(grid, font):
 	if font != null:
 		delay_label.add_font_override("font", font)
 	box.add_child(delay_label)
-	delay_edit = LineEdit.new()
-	delay_edit.max_length = 24
-	delay_edit.placeholder_text = "90s, 5m, 1h30m ... (up to 1h)"
-	delay_edit.connect("text_entered", self, "_on_delay_entered")
-	delay_edit.connect("focus_exited", self, "_on_delay_focus_lost")
-	box.add_child(delay_edit)
+	var line = HBoxContainer.new()
+	line.add_constant_override("separation", 4)
+	box.add_child(line)
+	delay_hours = _delay_box(line, "h", font, 1, false)
+	delay_minutes = _delay_box(line, "min", font, 59, false)
+	delay_seconds = _delay_box(line, "s", font, 59, true)
 
 
-func _on_delay_entered(text):
-	_apply_delay_text(text)
-	delay_edit.release_focus()
+# one number box with its unit after it
+func _delay_box(line, unit, font, highest, with_dot):
+	var edit = LineEdit.new()
+	edit.max_length = 4
+	edit.connect("text_changed", self, "_on_delay_typing", [edit, highest, with_dot])
+	edit.align = LineEdit.ALIGN_RIGHT
+	edit.rect_min_size = Vector2(46, 0)
+	edit.connect("text_entered", self, "_on_delay_entered", [edit])
+	edit.connect("focus_exited", self, "_apply_delay_boxes")
+	line.add_child(edit)
+	var label = Label.new()
+	label.text = unit
+	label.add_color_override("font_color", Color(0.85, 1.0, 1.0, 0.8))
+	if font != null:
+		label.add_font_override("font", font)
+	line.add_child(label)
+	return edit
 
 
-func _on_delay_focus_lost():
-	_apply_delay_text(delay_edit.text)
+# keeps the box to digits (and one decimal point in the seconds) and never above its highest value (59 for min and s)
+func _on_delay_typing(text, edit, highest, with_dot):
+	var clean = ""
+	var dot = false
+	for c in text:
+		if c in "0123456789":
+			clean += c
+		elif c == "." and with_dot and not dot:
+			clean += c
+			dot = true
+	if clean != "" and clean != "." and float(clean) > highest:
+		clean = str(highest)
+	if clean != text:
+		edit.text = clean
+		edit.caret_position = clean.length()
 
 
-func _apply_delay_text(text):
-	var tenths = parse_delay(text)
-	if tenths >= 0 and tenths != settings[FireworksScript.F_DELAY]:
-		settings[FireworksScript.F_DELAY] = tenths
-		restart_in = RESTART_DELAY
+func _on_delay_entered(_text, edit):
+	edit.release_focus()
+	_apply_delay_boxes()
+
+
+# hours, minutes and seconds added together (a box left empty counts as 0; seconds may have a decimal)
+func _apply_delay_boxes():
+	if delay_hours == null:
+		return
+	var h = _box_number(delay_hours.text)
+	var m = _box_number(delay_minutes.text)
+	var sec = _box_number(delay_seconds.text)
+	if h >= 0 and m >= 0 and sec >= 0:
+		var tenths = _delay_tenths(h * 3600.0 + m * 60.0 + sec)
+		if tenths != settings[FireworksScript.F_DELAY]:
+			settings[FireworksScript.F_DELAY] = tenths
+			restart_in = RESTART_DELAY
 	_update_labels()
-	delay_edit.text = _edit_text(settings[FireworksScript.F_DELAY])
+	_fill_delay_boxes()
 
 
-# the delay as the box shows it, e.g. "1h 30m 5s"
-static func _edit_text(tenths):
-	if tenths % 10 != 0:
-		return "%.1fs" % (tenths / 10.0) if tenths < 600 else _time_text(tenths)
+# -1 when the text isn't a number
+static func _box_number(text):
+	var t = text.strip_edges()
+	if t == "":
+		return 0.0
+	if not t.is_valid_float():
+		return -1.0
+	return max(0.0, float(t))
+
+
+# puts the saved delay into the three boxes, spread out (90 s shows as 1 min 30 s)
+func _fill_delay_boxes():
+	if delay_hours == null:
+		return
+	var tenths = settings[FireworksScript.F_DELAY]
 	var total = tenths / 10
-	var hours = total / 3600
-	var minutes = (total % 3600) / 60
-	var seconds = total % 60
-	var parts = []
-	if hours > 0:
-		parts.append(str(hours) + "h")
-	if minutes > 0:
-		parts.append(str(minutes) + "m")
-	if seconds > 0 or parts.empty():
-		parts.append(str(seconds) + "s")
-	return " ".join(parts)
+	delay_hours.text = str(total / 3600)
+	delay_minutes.text = str((total % 3600) / 60)
+	delay_seconds.text = str(total % 60) if tenths % 10 == 0 else "%.1f" % ((tenths % 600) / 10.0)
 
 
 func _on_slider(value, field):
