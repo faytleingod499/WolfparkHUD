@@ -27,7 +27,6 @@ const ROWS = [
 	["Spread", 9, "num", "°"],
 	["Volleys", 10, "num", ""],
 	["Time between volleys", 11, "tenths", " s"],
-	["Start delay in shows", 12, "delay", ""],
 ]
 
 var hud = null # the main WolfparkHUD node
@@ -45,6 +44,8 @@ var preview_viewport = null
 var preview_world = null
 var preview_camera = null
 var engine = null
+var delay_label = null
+var delay_edit = null # the start delay as typed text
 var drop_buttons = {} # field -> the drop-down's button (shape, shape mode)
 var drop_list = null # the open drop-down's list panel
 var drop_field = -1
@@ -274,12 +275,11 @@ func _make_panel():
 		var f = FireworksScript.FIELDS[field]
 		slider.min_value = f[1]
 		slider.max_value = f[2]
-		if row[2] == "delay":
-			slider.min_value = 0
-			slider.max_value = DELAY_STEPS
 		slider.step = 1
 		slider.connect("value_changed", self, "_on_slider", [field])
 		sliders[field] = slider
+
+	_make_delay_row(grid, font)
 
 	var right = VBoxContainer.new()
 	right.add_constant_override("separation", 6)
@@ -551,7 +551,7 @@ func _rainbow():
 func _show_settings():
 	for field in sliders.keys():
 		sliders[field].set_block_signals(true)
-		sliders[field].value = _delay_index(settings[field]) if field == FireworksScript.F_DELAY else settings[field]
+		sliders[field].value = settings[field]
 		sliders[field].set_block_signals(false)
 	for shape in set_buttons.keys():
 		set_buttons[shape].set_block_signals(true)
@@ -568,6 +568,8 @@ func _show_settings():
 
 
 func _update_labels():
+	if delay_edit != null and not delay_edit.has_focus():
+		delay_edit.text = _edit_text(settings[FireworksScript.F_DELAY])
 	for row in ROWS:
 		var field = row[1]
 		var v = settings[field]
@@ -582,11 +584,11 @@ func _update_labels():
 				text += str(v) + row[3]
 			"tenths":
 				text += ("%.1f" % (v / 10.0)) + row[3]
-			"delay":
-				text += _time_text(v)
 		value_labels[field].text = text
 		if row[2] == "color":
 			value_labels[field].add_color_override("font_color", FireworksScript.slider_color(v).linear_interpolate(Color(1, 1, 1), 0.25))
+	if delay_label != null:
+		delay_label.text = "Start delay in shows: " + _time_text(settings[FireworksScript.F_DELAY])
 	var mode_shape = settings[FireworksScript.F_SHAPEMODE]
 	for field in drop_buttons.keys():
 		var names = _drop_names(field)
@@ -611,24 +613,74 @@ func _update_labels():
 
 
 
-# the delay slider: 0-10 s in tenths, up to a minute in seconds, then in 10 second steps up to an hour
-const DELAY_STEPS = 504
+# the delay box: "90", "90s", "5m", "1h30m", "1h 30m 10s", "1:30:00", "2.5 sec" ... a bare number is seconds; up to an hour.
+# Returns tenths of a second, or -1 when the text can't be read.
+static func parse_delay(text):
+	var t = text.strip_edges().to_lower().replace(",", " ")
+	if t == "":
+		return -1
+	if ":" in t:
+		var parts = t.split(":")
+		if parts.size() > 3:
+			return -1
+		var total = 0.0
+		for p in parts:
+			if not p.strip_edges().is_valid_float():
+				return -1
+			total = total * 60.0 + float(p)
+		return _delay_tenths(total)
+	# pairs of a number and the unit after it
+	var pairs = []
+	var number = ""
+	var unit = ""
+	t += " "
+	for k in range(t.length()):
+		var c = t[k]
+		if c in "0123456789.":
+			if unit != "" and number != "":
+				pairs.append([number, unit])
+				number = ""
+				unit = ""
+			elif unit != "" and number == "":
+				return -1
+			number += c
+		elif c == " ":
+			if number != "" and unit != "":
+				pairs.append([number, unit])
+				number = ""
+				unit = ""
+		else:
+			if number == "":
+				return -1
+			unit += c
+	if number != "":
+		pairs.append([number, unit])
+	if pairs.empty():
+		return -1
+	var seconds = 0.0
+	for pair in pairs:
+		if not pair[0].is_valid_float():
+			return -1
+		var per = _unit_seconds(pair[1])
+		if per < 0:
+			return -1
+		seconds += float(pair[0]) * per
+	return _delay_tenths(seconds)
 
 
-static func _delay_from_index(i):
-	if i <= 100:
-		return i
-	if i <= 150:
-		return 100 + (i - 100) * 10
-	return 600 + (i - 150) * 100
+static func _unit_seconds(unit):
+	match unit:
+		"", "s", "sec", "secs", "second", "seconds":
+			return 1.0
+		"m", "min", "mins", "minute", "minutes":
+			return 60.0
+		"h", "hr", "hrs", "hour", "hours":
+			return 3600.0
+	return -1.0
 
 
-static func _delay_index(tenths):
-	if tenths <= 100:
-		return tenths
-	if tenths <= 600:
-		return 100 + int(round((tenths - 100) / 10.0))
-	return 150 + int(round((tenths - 600) / 100.0))
+static func _delay_tenths(seconds):
+	return int(clamp(round(seconds * 10.0), 0, FireworksScript.FIELDS[FireworksScript.F_DELAY][2]))
 
 
 static func _time_text(tenths):
@@ -648,12 +700,62 @@ static func _time_text(tenths):
 	return text.strip_edges()
 
 
-func _on_slider(value, field):
-	if field == FireworksScript.F_DELAY:
-		settings[field] = _delay_from_index(int(value))
-		_update_labels()
+func _make_delay_row(grid, font):
+	var box = VBoxContainer.new()
+	box.rect_min_size = Vector2(200, 0)
+	box.add_constant_override("separation", 1)
+	grid.add_child(box)
+	rows[FireworksScript.F_DELAY] = box
+	delay_label = Label.new()
+	delay_label.add_color_override("font_color", Color(0.85, 1.0, 1.0))
+	if font != null:
+		delay_label.add_font_override("font", font)
+	box.add_child(delay_label)
+	delay_edit = LineEdit.new()
+	delay_edit.max_length = 24
+	delay_edit.placeholder_text = "90s, 5m, 1h30m ... (up to 1h)"
+	delay_edit.connect("text_entered", self, "_on_delay_entered")
+	delay_edit.connect("focus_exited", self, "_on_delay_focus_lost")
+	box.add_child(delay_edit)
+
+
+func _on_delay_entered(text):
+	_apply_delay_text(text)
+	delay_edit.release_focus()
+
+
+func _on_delay_focus_lost():
+	_apply_delay_text(delay_edit.text)
+
+
+func _apply_delay_text(text):
+	var tenths = parse_delay(text)
+	if tenths >= 0 and tenths != settings[FireworksScript.F_DELAY]:
+		settings[FireworksScript.F_DELAY] = tenths
 		restart_in = RESTART_DELAY
-		return
+	_update_labels()
+	delay_edit.text = _edit_text(settings[FireworksScript.F_DELAY])
+
+
+# the delay as the box shows it, e.g. "1h 30m 5s"
+static func _edit_text(tenths):
+	if tenths % 10 != 0:
+		return "%.1fs" % (tenths / 10.0) if tenths < 600 else _time_text(tenths)
+	var total = tenths / 10
+	var hours = total / 3600
+	var minutes = (total % 3600) / 60
+	var seconds = total % 60
+	var parts = []
+	if hours > 0:
+		parts.append(str(hours) + "h")
+	if minutes > 0:
+		parts.append(str(minutes) + "m")
+	if seconds > 0 or parts.empty():
+		parts.append(str(seconds) + "s")
+	return " ".join(parts)
+
+
+func _on_slider(value, field):
 	settings[field] = int(value)
 	_update_labels()
 	restart_in = RESTART_DELAY

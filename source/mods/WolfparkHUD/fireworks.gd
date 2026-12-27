@@ -84,6 +84,9 @@ var muted = false
 
 var res = {}
 var clock = 0.0
+var shows_taken = {} # "<seed>_<launcher id>" of shows already scheduled (a catch-up line must not play them twice)
+var pending_entries = [] # [seed, entry, elapsed, time received] waiting for their launcher to be known
+var pending_timer = 0.0
 var events = [] # [time, launch position, settings, seed]
 var live = [] # {node, t, end, ...}
 var lights = 0
@@ -156,30 +159,63 @@ static func mix_seed(a, b, c, d):
 
 # --- the show lines ---
 
+# wpk:<seed>:<entries>[:<tenths of a second the show has been going>]. The last part is how the server catches up a
+# player who joins (or rejoins after a crash) in the middle of a show: rockets that already flew are skipped and the
+# rest fire on time with everybody else's. A launcher we don't know yet (the map list is still arriving) waits.
 func take_show(body):
 	var parts = body.split(":", true)
 	if parts.size() < 3 or not parts[1].is_valid_integer():
 		return
 	if parts[2] == "stop":
 		stop_all()
+		pending_entries = []
 		return
 	if muted or map == null:
 		return
+	var elapsed = 0.0
+	if parts.size() > 3 and parts[3].is_valid_integer():
+		elapsed = max(0, int(parts[3])) / 10.0
 	var seed_value = int(parts[1])
 	for entry in parts[2].split("-", false):
-		var bits = entry.split("_", false)
-		if bits.empty() or not bits[0].is_valid_integer():
-			continue
-		var id = int(bits[0])
-		var launcher = map.launcher(id)
-		if launcher == null:
-			continue
-		var settings = parse_settings(bits[1]) if bits.size() > 1 else launcher[5]
-		schedule(map.launcher_top(id), settings, seed_value, id, false)
+		_start_entry(seed_value, entry, elapsed, true)
+
+
+func _start_entry(seed_value, entry, elapsed, may_wait):
+	var bits = entry.split("_", false)
+	if bits.empty() or not bits[0].is_valid_integer():
+		return
+	var id = int(bits[0])
+	var key = str(seed_value) + "_" + str(id)
+	if shows_taken.has(key):
+		return # the same show again (a catch-up for something we already have)
+	var launcher = map.launcher(id)
+	if launcher == null:
+		if may_wait and pending_entries.size() < 60:
+			pending_entries.append([seed_value, entry, elapsed, OS.get_ticks_msec()])
+		return
+	shows_taken[key] = true
+	if shows_taken.size() > 64:
+		shows_taken.erase(shows_taken.keys()[0])
+	var settings = parse_settings(bits[1]) if bits.size() > 1 else launcher[5]
+	schedule(map.launcher_top(id), settings, seed_value, id, false, elapsed)
+
+
+# entries that waited for their launcher to arrive
+func _retry_pending():
+	var i = pending_entries.size() - 1
+	while i >= 0:
+		var p = pending_entries[i]
+		var waited = (OS.get_ticks_msec() - p[3]) / 1000.0
+		if waited > 60.0 or map == null:
+			pending_entries.remove(i)
+		elif map.launcher(int(p[1].split("_", false)[0])) != null:
+			pending_entries.remove(i)
+			_start_entry(p[0], p[1], p[2] + waited, false)
+		i -= 1
 
 
 # every rocket of one launcher's part of a show, from the seed (so it is the same for everyone)
-func schedule(launch_pos, s, seed_value, id, preview):
+func schedule(launch_pos, s, seed_value, id, preview, elapsed = 0.0):
 	var delay = 0.0 if preview else s[F_DELAY] / 10.0
 	var repeats = min(s[F_REPEATS], 6) if preview else s[F_REPEATS]
 	for v in range(repeats):
@@ -189,7 +225,9 @@ func schedule(launch_pos, s, seed_value, id, preview):
 			var seed_r = mix_seed(seed_value, id, v, r)
 			var rng = RandomNumberGenerator.new()
 			rng.seed = seed_r
-			var t = delay + v * s[F_INTERVAL] / 10.0 + (rng.randf() * 0.18 if r > 0 else 0.0)
+			var t = delay + v * s[F_INTERVAL] / 10.0 + (rng.randf() * 0.18 if r > 0 else 0.0) - elapsed
+			if t < 0.0:
+				continue # already flew before we arrived
 			events.append([clock + t, launch_pos, _with_shape(s, v * s[F_ROCKETS] + r, seed_r), seed_r, r])
 	events.sort_custom(self, "_by_time")
 
@@ -246,6 +284,11 @@ const SOUND_NAMES = ["boom0", "boom1", "boom2", "crackle0", "crackle1", "crackle
 
 
 func _process(delta):
+	if not pending_entries.empty():
+		pending_timer -= delta
+		if pending_timer <= 0.0:
+			pending_timer = 0.5
+			_retry_pending()
 	if warm_thread != null and not warm_thread.is_alive():
 		var made = warm_thread.wait_to_finish()
 		warm_thread = null

@@ -1,3 +1,7 @@
+## 1.30.0
+- Fireworks launcher menu: the start delay is now a text box. Type 90, 90s, 5m, 1h30m, 1:30:00 and so on (a bare number is seconds, up to one hour).
+- Players who join or rejoin (for example after a crash) while a fireworks show is going now catch up with it: the server sends the running show with how far along it is, rockets that already flew are skipped and the rest fire in step with everyone else, without restarting the show. Needs the updated Map Themes plugin.
+
 ## 1.29.0
 - Fireworks launcher menu: the start delay in shows can now be up to an hour (tenths of a second up to 10 s, then seconds, then 10 second steps).
 - New shapes: the letters A to Z, and a wolf, raccoon and panda face. The Shape setting is now a drop-down list.

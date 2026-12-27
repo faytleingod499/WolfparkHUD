@@ -23,7 +23,7 @@ const KIND_CANDYCANE = 4
 const KIND_LAUNCHER = 5
 const LAUNCHER_TOP = 0.95 # where the rockets leave the launcher, at 100 %
 const LAUNCHER_REACH = 2.6 # how near an admin must stand to open a launcher's menu
-const MAP_PROTOCOL = 2 # 2: knows fireworks
+const MAP_PROTOCOL = 3 # 2: knows fireworks, 3: takes the catch-up part of a show line
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const GROUND_MASK = 1 # the map's own collision layer (players are on 8)
 
