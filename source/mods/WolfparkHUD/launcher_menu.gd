@@ -11,10 +11,11 @@ const LOCK_ID = "WOLFPARK_FW"
 const PREVIEW_SIZE = Vector2(330, 300)
 const RESTART_DELAY = 0.35 # after the last change, the preview starts over
 const LOOP_PAUSE = 0.9
+const DROPDOWN_HEIGHT = 260
+const SET_COLUMNS = 6
 
 # label, settings field, how to show it (names / color / num / tenths), unit or names
 const ROWS = [
-	["Shape", 3, "names", "SHAPES"],
 	["Color mode", 5, "names", "MODES"],
 	["Color", 4, "color", ""],
 	["Second color", 6, "color", ""],
@@ -26,7 +27,7 @@ const ROWS = [
 	["Spread", 9, "num", "°"],
 	["Volleys", 10, "num", ""],
 	["Time between volleys", 11, "tenths", " s"],
-	["Start delay in shows", 12, "tenths", " s"],
+	["Start delay in shows", 12, "delay", ""],
 ]
 
 var hud = null # the main WolfparkHUD node
@@ -44,6 +45,13 @@ var preview_viewport = null
 var preview_world = null
 var preview_camera = null
 var engine = null
+var drop_buttons = {} # field -> the drop-down's button (shape, shape mode)
+var drop_list = null # the open drop-down's list panel
+var drop_field = -1
+var drop_scroll = null
+var drop_items = null
+var set_box = null # the "which shapes" pick-list
+var set_buttons = {} # shape number -> its toggle button
 
 var open_id = -1
 var settings = []
@@ -122,9 +130,19 @@ func _chatting():
 
 
 func _input(event):
+	if event is InputEventMouseButton and event.pressed and drop_list != null and is_instance_valid(drop_list):
+		var inside = drop_list.get_global_rect().has_point(event.position)
+		var on_button = drop_field in drop_buttons and drop_buttons[drop_field].get_global_rect().has_point(event.position)
+		if not inside and not on_button:
+			_close_drop()
+		return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	if open_id != -1:
+		if drop_list != null and event.scancode == KEY_ESCAPE:
+			_close_drop()
+			get_tree().set_input_as_handled()
+			return
 		if event.scancode == KEY_ESCAPE or event.scancode == KEY_L:
 			close()
 			get_tree().set_input_as_handled()
@@ -160,6 +178,7 @@ func _center():
 
 
 func close():
+	_close_drop()
 	open_id = -1
 	fire_in = -1.0
 	restart_in = -1.0
@@ -232,6 +251,8 @@ func _make_panel():
 	grid.add_constant_override("hseparation", 12)
 	grid.add_constant_override("vseparation", 4)
 	body.add_child(grid)
+	_make_drop_row(grid, "Shape mode", FireworksScript.F_SHAPEMODE, font)
+	_make_drop_row(grid, "Shape", FireworksScript.F_SHAPE, font)
 	for row in ROWS:
 		var field = row[1]
 		var box = VBoxContainer.new()
@@ -253,6 +274,9 @@ func _make_panel():
 		var f = FireworksScript.FIELDS[field]
 		slider.min_value = f[1]
 		slider.max_value = f[2]
+		if row[2] == "delay":
+			slider.min_value = 0
+			slider.max_value = DELAY_STEPS
 		slider.step = 1
 		slider.connect("value_changed", self, "_on_slider", [field])
 		sliders[field] = slider
@@ -276,6 +300,8 @@ func _make_panel():
 	checks["inshows"] = _check_box(fx_grid, "Joins shows", "inshows", font)
 	hud._add_tooltip(checks["inshows"], "Joins shows", "Fires in !fireworks shows and the shows people buy with wolf coins. !fwfire and Save and fire still work when it is off.")
 
+	_make_set_box(column, font)
+
 	var bottom = HBoxContainer.new()
 	bottom.add_constant_override("separation", 6)
 	column.add_child(bottom)
@@ -289,6 +315,145 @@ func _make_panel():
 	bottom.add_child(_button("Undo changes", "revert"))
 	bottom.add_child(_button("Save", "save"))
 	bottom.add_child(_button("Save and fire", "fire"))
+
+
+# --- the drop-downs (shape and shape mode) and the list of chosen shapes ---
+
+func _make_drop_row(grid, label_text, field, font):
+	var box = VBoxContainer.new()
+	box.rect_min_size = Vector2(200, 0)
+	box.add_constant_override("separation", 1)
+	grid.add_child(box)
+	rows[field] = box
+	var label = Label.new()
+	label.text = label_text
+	label.add_color_override("font_color", Color(0.85, 1.0, 1.0))
+	if font != null:
+		label.add_font_override("font", font)
+	box.add_child(label)
+	var b = Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.align = Button.ALIGN_LEFT
+	b.clip_text = true
+	hud._glass_button(b)
+	b.connect("pressed", self, "_on_drop_pressed", [field])
+	box.add_child(b)
+	drop_buttons[field] = b
+
+
+func _drop_names(field):
+	return FireworksScript.SHAPE_MODES if field == FireworksScript.F_SHAPEMODE else FireworksScript.SHAPES
+
+
+func _on_drop_pressed(field):
+	if drop_list != null and drop_list.visible and drop_field == field:
+		_close_drop()
+		return
+	_open_drop(field)
+
+
+func _open_drop(field):
+	_close_drop()
+	drop_field = field
+	var names = _drop_names(field)
+	drop_list = PanelContainer.new()
+	drop_list.add_stylebox_override("panel", hud._glass(Color(0.05, 0.1, 0.15, 0.97), Color(0.55, 1.0, 1.0, 0.6), 6, 3))
+	drop_scroll = ScrollContainer.new()
+	drop_scroll.scroll_horizontal_enabled = false
+	drop_list.add_child(drop_scroll)
+	drop_items = VBoxContainer.new()
+	drop_items.add_constant_override("separation", 1)
+	drop_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	drop_scroll.add_child(drop_items)
+	var current = settings[field]
+	for i in range(names.size()):
+		var item = Button.new()
+		item.text = ("> " if i == current else "") + names[i]
+		item.focus_mode = Control.FOCUS_NONE
+		item.align = Button.ALIGN_LEFT
+		hud._glass_button(item)
+		item.connect("pressed", self, "_on_drop_pick", [field, i])
+		drop_items.add_child(item)
+	var button = drop_buttons[field]
+	var want = min(names.size() * 26.0 + 8.0, DROPDOWN_HEIGHT)
+	drop_scroll.rect_min_size = Vector2(max(button.rect_size.x, 200), want)
+	hud.layer.add_child(drop_list)
+	var below = button.get_global_rect().position + Vector2(0, button.rect_size.y + 2)
+	var screen = panel.get_viewport_rect().size
+	if below.y + want + 12 > screen.y:
+		below.y = max(4.0, button.get_global_rect().position.y - want - 12)
+	drop_list.rect_global_position = below
+	if current > 5 and names.size() > 8:
+		call_deferred("_scroll_drop", current)
+
+
+func _scroll_drop(index):
+	if drop_scroll != null and is_instance_valid(drop_scroll):
+		drop_scroll.scroll_vertical = int(max(0, index * 27 - 80))
+
+
+func _close_drop():
+	if drop_list != null and is_instance_valid(drop_list):
+		drop_list.queue_free()
+	drop_list = null
+	drop_scroll = null
+	drop_items = null
+	drop_field = -1
+
+
+func _on_drop_pick(field, index):
+	settings[field] = index
+	_close_drop()
+	_update_labels()
+	restart_in = RESTART_DELAY
+
+
+func _make_set_box(column, font):
+	set_box = VBoxContainer.new()
+	set_box.add_constant_override("separation", 3)
+	column.add_child(set_box)
+	var head = HBoxContainer.new()
+	head.add_constant_override("separation", 6)
+	set_box.add_child(head)
+	var label = Label.new()
+	label.text = "Shapes to use (none ticked: all of them in Random)"
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_color_override("font_color", Color(0.85, 1.0, 1.0))
+	if font != null:
+		label.add_font_override("font", font)
+	head.add_child(label)
+	head.add_child(_button("All", "set_all"))
+	head.add_child(_button("None", "set_none"))
+	var scroll = ScrollContainer.new()
+	scroll.scroll_horizontal_enabled = false
+	scroll.rect_min_size = Vector2(560, 104)
+	set_box.add_child(scroll)
+	var grid = GridContainer.new()
+	grid.columns = SET_COLUMNS
+	grid.add_constant_override("hseparation", 4)
+	grid.add_constant_override("vseparation", 3)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(grid)
+	for i in range(FireworksScript.SHAPES.size()):
+		var b = Button.new()
+		b.text = FireworksScript.SHAPES[i].replace("Letter ", "").replace(" face", "")
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hud._glass_button(b)
+		b.connect("toggled", self, "_on_set_toggled", [i])
+		grid.add_child(b)
+		set_buttons[i] = b
+
+
+func _on_set_toggled(on, shape):
+	var bit = 1 << shape
+	if on:
+		settings[FireworksScript.F_SHAPESET] |= bit
+	else:
+		settings[FireworksScript.F_SHAPESET] &= ~bit
+	_update_labels()
+	restart_in = RESTART_DELAY
 
 
 func _button(text, action):
@@ -386,8 +551,12 @@ func _rainbow():
 func _show_settings():
 	for field in sliders.keys():
 		sliders[field].set_block_signals(true)
-		sliders[field].value = settings[field]
+		sliders[field].value = _delay_index(settings[field]) if field == FireworksScript.F_DELAY else settings[field]
 		sliders[field].set_block_signals(false)
+	for shape in set_buttons.keys():
+		set_buttons[shape].set_block_signals(true)
+		set_buttons[shape].pressed = (settings[FireworksScript.F_SHAPESET] >> shape) & 1 == 1
+		set_buttons[shape].set_block_signals(false)
 	for key in checks.keys():
 		checks[key].set_block_signals(true)
 		if str(key) == "inshows":
@@ -413,9 +582,23 @@ func _update_labels():
 				text += str(v) + row[3]
 			"tenths":
 				text += ("%.1f" % (v / 10.0)) + row[3]
+			"delay":
+				text += _time_text(v)
 		value_labels[field].text = text
 		if row[2] == "color":
 			value_labels[field].add_color_override("font_color", FireworksScript.slider_color(v).linear_interpolate(Color(1, 1, 1), 0.25))
+	var mode_shape = settings[FireworksScript.F_SHAPEMODE]
+	for field in drop_buttons.keys():
+		var names = _drop_names(field)
+		drop_buttons[field].text = names[clamp(settings[field], 0, names.size() - 1)] + "   v"
+	rows[FireworksScript.F_SHAPE].get_child(0).text = "Shape" if mode_shape == 0 else "Shape (when none are ticked)"
+	rows[FireworksScript.F_SHAPE].modulate.a = 1.0 if mode_shape != 2 else 0.4
+	if set_box != null:
+		var was = set_box.visible
+		set_box.visible = mode_shape != 0
+		if was != set_box.visible and panel != null:
+			panel.rect_size = Vector2()
+			call_deferred("_center")
 	# the second color only counts in "Two colors"; the colors don't count in "Rainbow" and "Random"
 	var mode = settings[FireworksScript.F_MODE]
 	rows[FireworksScript.F_COLOR].modulate.a = 1.0 if mode <= 1 else 0.4
@@ -426,7 +609,51 @@ func _update_labels():
 		_set_status("")
 
 
+
+
+# the delay slider: 0-10 s in tenths, up to a minute in seconds, then in 10 second steps up to an hour
+const DELAY_STEPS = 504
+
+
+static func _delay_from_index(i):
+	if i <= 100:
+		return i
+	if i <= 150:
+		return 100 + (i - 100) * 10
+	return 600 + (i - 150) * 100
+
+
+static func _delay_index(tenths):
+	if tenths <= 100:
+		return tenths
+	if tenths <= 600:
+		return 100 + int(round((tenths - 100) / 10.0))
+	return 150 + int(round((tenths - 600) / 100.0))
+
+
+static func _time_text(tenths):
+	if tenths < 600:
+		return "%.1f s" % (tenths / 10.0)
+	var total = int(round(tenths / 10.0))
+	var hours = total / 3600
+	var minutes = (total % 3600) / 60
+	var seconds = total % 60
+	var text = ""
+	if hours > 0:
+		text += str(hours) + " h "
+	if minutes > 0:
+		text += str(minutes) + " min "
+	if seconds > 0:
+		text += str(seconds) + " s"
+	return text.strip_edges()
+
+
 func _on_slider(value, field):
+	if field == FireworksScript.F_DELAY:
+		settings[field] = _delay_from_index(int(value))
+		_update_labels()
+		restart_in = RESTART_DELAY
+		return
 	settings[field] = int(value)
 	_update_labels()
 	restart_in = RESTART_DELAY
@@ -447,6 +674,14 @@ func _on_button(action):
 	match action:
 		"close":
 			close()
+		"set_all":
+			settings[FireworksScript.F_SHAPESET] = (1 << FireworksScript.SHAPES.size()) - 1
+			_show_settings()
+			restart_in = RESTART_DELAY
+		"set_none":
+			settings[FireworksScript.F_SHAPESET] = 0
+			_show_settings()
+			restart_in = RESTART_DELAY
 		"defaults":
 			settings = FireworksScript.default_settings()
 			_show_settings()

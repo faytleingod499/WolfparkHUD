@@ -1,3 +1,8 @@
+## 1.29.0
+- Fireworks launcher menu: the start delay in shows can now be up to an hour (tenths of a second up to 10 s, then seconds, then 10 second steps).
+- New shapes: the letters A to Z, and a wolf, raccoon and panda face. The Shape setting is now a drop-down list.
+- New Shape mode: one shape, the chosen shapes in turn, or a random one of the chosen shapes (tick them in the new list; none ticked means any shape). Needs the updated Map Themes plugin on the server; older HUDs show the closest classic shape and cut delays at one minute.
+
 ## 1.28.1
 - The panel now gets a scrollbar when it would reach the bottom of the screen (for example with the Chalk menu or the admin lists open). Scroll with the mouse wheel or drag the bar.
 - The Buy menu moves beside the panel when there is no room under it.

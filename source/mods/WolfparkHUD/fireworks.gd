@@ -14,7 +14,7 @@ const FIELDS = [
 	["version", 1, 1, 1],
 	["height", 8, 90, 32],
 	["size", 2, 30, 10],
-	["shape", 0, 6, 0],
+	["shape", 0, 35, 0], # 0-6 the classic shapes, 7-32 letters A-Z, 33 wolf, 34 raccoon, 35 panda
 	["color", 0, 1000, 560],
 	["colormode", 0, 3, 0],
 	["color2", 0, 1000, 120],
@@ -23,10 +23,12 @@ const FIELDS = [
 	["spread", 0, 45, 10],
 	["repeats", 1, 60, 5],
 	["interval", 2, 100, 15],
-	["delay", 0, 600, 0],
+	["delay", 0, 36000, 0], # tenths of a second; up to an hour
 	["sparks", 20, 400, 140],
 	["burst", 8, 60, 25],
 	["inshows", 0, 1, 1],
+	["shapemode", 0, 2, 0], # 0 one shape, 1 the ticked shapes in turn, 2 a random one of the ticked shapes (none ticked: any)
+	["shapeset", 0, 68719476735, 0], # checkboxes, one bit per shape number (0 to 35)
 ]
 const F_HEIGHT = 1
 const F_SIZE = 2
@@ -43,8 +45,16 @@ const F_DELAY = 12
 const F_SPARKS = 13
 const F_BURST = 14
 const F_INSHOWS = 15
+const F_SHAPEMODE = 16
+const F_SHAPESET = 17
 
-const SHAPES = ["Peony", "Ring", "Willow", "Palm", "Heart", "Star", "Crossette"]
+const GlyphScript = preload("res://mods/WolfparkHUD/glyphs.gd")
+
+const SHAPES = ["Peony", "Ring", "Willow", "Palm", "Heart", "Star", "Crossette",
+	"Letter A", "Letter B", "Letter C", "Letter D", "Letter E", "Letter F", "Letter G", "Letter H", "Letter I", "Letter J",
+	"Letter K", "Letter L", "Letter M", "Letter N", "Letter O", "Letter P", "Letter Q", "Letter R", "Letter S", "Letter T",
+	"Letter U", "Letter V", "Letter W", "Letter X", "Letter Y", "Letter Z", "Wolf face", "Raccoon face", "Panda face"]
+const SHAPE_MODES = ["One shape", "Chosen shapes, in turn", "Chosen shapes, at random"]
 const MODES = ["One color", "Two colors", "Rainbow", "Random"]
 const FX_CRACKLE = 1
 const FX_TRAIL = 2
@@ -180,8 +190,30 @@ func schedule(launch_pos, s, seed_value, id, preview):
 			var rng = RandomNumberGenerator.new()
 			rng.seed = seed_r
 			var t = delay + v * s[F_INTERVAL] / 10.0 + (rng.randf() * 0.18 if r > 0 else 0.0)
-			events.append([clock + t, launch_pos, s, seed_r, r])
+			events.append([clock + t, launch_pos, _with_shape(s, v * s[F_ROCKETS] + r, seed_r), seed_r, r])
 	events.sort_custom(self, "_by_time")
+
+
+# the settings with the shape this rocket uses: the set one, or one of the ticked shapes (the same for everyone)
+static func _with_shape(s, turn, seed_r):
+	var mode = s[F_SHAPEMODE]
+	if mode == 0:
+		return s
+	var chosen = []
+	for i in range(GlyphScript.SHAPE_COUNT):
+		if (s[F_SHAPESET] >> i) & 1 == 1:
+			chosen.append(i)
+	var shape = s[F_SHAPE]
+	if mode == 1:
+		if not chosen.empty():
+			shape = chosen[turn % chosen.size()]
+	else:
+		var rng = RandomNumberGenerator.new()
+		rng.seed = seed_r ^ 0x2f6b1d
+		shape = chosen[rng.randi() % chosen.size()] if not chosen.empty() else rng.randi() % GlyphScript.SHAPE_COUNT
+	var out = s.duplicate()
+	out[F_SHAPE] = shape
+	return out
 
 
 func _by_time(a, b):
@@ -416,7 +448,7 @@ func _burst(apex, s, seed_r):
 func _orient(shape, apex, rng):
 	if shape == 1:
 		return Basis(Vector3(1, 0, 0), rng.randf_range(0.3, 1.3)).rotated(Vector3.UP, rng.randf() * TAU)
-	if shape == 4 or shape == 5:
+	if shape == 4 or shape == 5 or shape >= GlyphScript.FIRST_LETTER:
 		var cam = _camera()
 		var yaw = rng.randf() * TAU
 		if cam != null:
@@ -530,6 +562,27 @@ func _burst_mesh(shape, sparks, glitter):
 				var side2 = d.cross(side).normalized()
 				for child in [side, -side, side2, -side2]:
 					_quad(arrays, d, child * 0.5, 0.25, rng.randf(), rng.randf(), rng.randf())
+		7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35:
+			# letters and faces: the sparks sit along the outline strokes, standing up
+			var strokes = GlyphScript.strokes(shape)
+			var total = 0.0
+			for stroke in strokes:
+				for k in range(stroke.size() - 1):
+					total += stroke[k].distance_to(stroke[k + 1])
+			var count = int(max(sparks, 120 if shape < GlyphScript.WOLF else 220))
+			var step = total / max(1, count)
+			for stroke in strokes:
+				var carried = 0.0
+				for k in range(stroke.size() - 1):
+					var a = stroke[k]
+					var b = stroke[k + 1]
+					var len_ab = a.distance_to(b)
+					var at = carried
+					while at < len_ab:
+						var p = a.linear_interpolate(b, at / max(len_ab, 0.0001))
+						_quad(arrays, Vector3(p.x, p.y, 0) * rng.randf_range(0.98, 1.02), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
+						at += step
+					carried = at - len_ab
 		_: # peony and willow: a full sphere
 			for i in range(sparks):
 				_quad(arrays, _sphere(i, sparks, rng) * rng.randf_range(0.9, 1.0), Vector3.ZERO, 0.0, rng.randf(), rng.randf(), rng.randf())
