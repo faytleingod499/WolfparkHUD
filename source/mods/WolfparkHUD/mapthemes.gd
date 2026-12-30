@@ -50,6 +50,9 @@ var root = null # Spatial under the main zone holding the decorations
 var snow_node = null # close flakes around the camera
 var snow_far = null # bigger flakes far around, so it snows across the whole map
 var fw_presets = {} # the saved firework configurations (name -> settings text) the server sent (wpq: lines)
+var fw_layouts = {} # the saved firework layouts (name -> number of launchers), wpl: lines
+var _wpl_parts = {}
+var _wpl_count = 0
 var _wpq_parts = {}
 var _wpq_count = 0
 var particle_node = null # leaves, petals, confetti, fireflies, hearts or embers around the camera
@@ -147,6 +150,10 @@ func capture(lines):
 				lines.remove(i)
 				took = true
 				_take_line(body)
+			elif body.begins_with("wpl:"):
+				lines.remove(i)
+				took = true
+				_take_layouts(body)
 			elif body.begins_with("wpq:"):
 				lines.remove(i)
 				took = true
@@ -158,6 +165,34 @@ func capture(lines):
 					fireworks.take_show(body)
 		i -= 1
 	return took
+
+
+# wpl:<part>:<parts>:<name>=<launcher count>;...  (the saved firework layouts)
+func _take_layouts(body):
+	var parts = body.split(":", true)
+	if parts.size() < 4 or not parts[1].is_valid_integer() or not parts[2].is_valid_integer():
+		return
+	var part = int(parts[1])
+	var count = int(parts[2])
+	if count < 1 or count > 10 or part < 1 or part > count:
+		return
+	if _wpl_count != count:
+		_wpl_parts = {}
+	_wpl_count = count
+	_wpl_parts[part] = parts[3]
+	if _wpl_parts.size() < count:
+		return
+	var found = {}
+	for k in range(1, count + 1):
+		if not _wpl_parts.has(k):
+			return
+		for entry in _wpl_parts[k].split(";", false):
+			var kv = entry.split("=", true)
+			if kv.size() == 2 and kv[0] != "" and kv[1].is_valid_integer() and found.size() < 40:
+				found[kv[0]] = int(kv[1])
+	fw_layouts = found
+	_wpl_parts = {}
+	_wpl_count = 0
 
 
 # wpq:<part>:<parts>:<name>=<settings>;<name>=<settings>...  (the saved firework configurations, sent when the menu asks)

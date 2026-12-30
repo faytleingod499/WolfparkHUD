@@ -1,3 +1,6 @@
+## 1.33.0
+- Fireworks launcher menu: Saved layouts. Save layout keeps every launcher on the map (up to 100: where each stands and all its settings) under a name; Apply replaces all launchers with a saved layout; Delete removes it. Stored on the server in a readable fireworklayouts.txt. The older saved settings row is now called Saved launcher settings (one launcher's settings). Needs the updated Map Themes plugin.
+
 ## 1.32.0
 - Fireworks launcher menu: saved configurations. Type a name and press Save as to keep the settings, Load... brings one back, Delete removes it. They are kept on the server (a readable fireworkpresets.txt, one section per configuration), so every admin sees the same list. Needs the updated Map Themes plugin.
 - Up to 100 fireworks launchers (was 40); more rockets and bursts can fly at once in a big show.

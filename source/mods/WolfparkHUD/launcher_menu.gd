@@ -14,6 +14,7 @@ const LOOP_PAUSE = 0.9
 const DROPDOWN_HEIGHT = 260
 const SET_COLUMNS = 6
 const PRESET_DROP = -2 # the drop-down code for the presets list (the others are setting fields)
+const LAYOUT_DROP = -3 # the saved layouts list
 const PRESET_MAX = 30 # the server's limit
 
 # label, settings field, how to show it (names / color / num / tenths), unit or names
@@ -59,6 +60,7 @@ var set_box = null # the "which shapes" pick-list
 var set_buttons = {} # shape number -> its toggle button
 
 var preset_edit = null # the name box
+var layout_edit = null # the layout name box
 var open_id = -1
 var settings = []
 var saved = []
@@ -169,6 +171,7 @@ func open(item):
 	settings = item[5].duplicate()
 	title.text = "Firework launcher " + str(open_id)
 	hud._send_hidden("!fwpreset list")
+	hud._send_hidden("!fwlayout list")
 	_show_settings()
 	_set_status("")
 	panel.visible = true
@@ -308,6 +311,7 @@ func _make_panel():
 
 	_make_set_box(column, font)
 	_make_preset_row(column, font)
+	_make_layout_row(column, font)
 
 	var bottom = HBoxContainer.new()
 	bottom.add_constant_override("separation", 6)
@@ -349,6 +353,10 @@ func _make_drop_row(grid, label_text, field, font):
 
 
 func _drop_names(field):
+	if field == LAYOUT_DROP:
+		var layout_names = _layouts().keys()
+		layout_names.sort()
+		return layout_names
 	if field == PRESET_DROP:
 		var names = _presets().keys()
 		names.sort()
@@ -413,6 +421,13 @@ func _close_drop():
 
 
 func _on_drop_pick(field, index):
+	if field == LAYOUT_DROP:
+		var layout_names = _drop_names(field)
+		_close_drop()
+		if index < layout_names.size():
+			layout_edit.text = layout_names[index]
+			_set_status("'%s' has %s launcher(s). Press Apply to replace all launchers with it." % [layout_names[index], str(_layouts()[layout_names[index]])])
+		return
 	if field == PRESET_DROP:
 		var names = _drop_names(field)
 		_close_drop()
@@ -480,7 +495,7 @@ func _make_preset_row(column, font):
 	line.add_constant_override("separation", 6)
 	column.add_child(line)
 	var label = Label.new()
-	label.text = "Saved configurations:"
+	label.text = "Saved launcher settings:"
 	label.add_color_override("font_color", Color(0.85, 1.0, 1.0))
 	if font != null:
 		label.add_font_override("font", font)
@@ -500,7 +515,89 @@ func _make_preset_row(column, font):
 	line.add_child(preset_edit)
 	line.add_child(_button("Save as", "preset_save"))
 	line.add_child(_button("Delete", "preset_delete"))
-	hud._add_tooltip(pick, "Saved configurations", "Type a name and press Save as to keep the settings above. Load... brings one back (press Save to use it on this launcher). Kept on this computer.")
+	hud._add_tooltip(pick, "Saved launcher settings", "Type a name and press Save as to keep this launcher's settings. Load... brings them back (press Save to use them on this launcher). For a whole set of launchers use Saved layouts below.")
+
+
+# saved layouts: every launcher (where it stands and its settings), kept by the server in fireworklayouts.txt;
+# the list (name -> launcher count) comes as wpl: lines
+func _make_layout_row(column, font):
+	var line = HBoxContainer.new()
+	line.add_constant_override("separation", 6)
+	column.add_child(line)
+	var label = Label.new()
+	label.text = "Saved layouts (all launchers):"
+	label.add_color_override("font_color", Color(0.85, 1.0, 1.0))
+	if font != null:
+		label.add_font_override("font", font)
+	line.add_child(label)
+	var pick = Button.new()
+	pick.text = "Choose..."
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.rect_min_size = Vector2(110, 0)
+	hud._glass_button(pick)
+	pick.connect("pressed", self, "_on_drop_pressed", [LAYOUT_DROP])
+	line.add_child(pick)
+	drop_buttons[LAYOUT_DROP] = pick
+	layout_edit = LineEdit.new()
+	layout_edit.placeholder_text = "name"
+	layout_edit.max_length = 24
+	layout_edit.rect_min_size = Vector2(160, 0)
+	line.add_child(layout_edit)
+	line.add_child(_button("Save layout", "layout_save"))
+	line.add_child(_button("Apply", "layout_apply"))
+	line.add_child(_button("Delete", "layout_delete"))
+	hud._add_tooltip(pick, "Saved layouts", "Save layout keeps EVERY launcher on the map (up to 100): where each stands and all its settings, under the name. Apply replaces all launchers on the map with a saved layout. Kept on the server (fireworklayouts.txt).")
+
+
+func _layouts():
+	return hud.map_themes.fw_layouts if hud != null and hud.map_themes != null else {}
+
+
+func _layout_name():
+	return _clean_name(layout_edit.text)
+
+
+func _layout_found(name):
+	for key in _layouts().keys():
+		if str(key).to_lower() == name.to_lower():
+			return str(key)
+	return ""
+
+
+func _on_layout(action):
+	var name = _layout_name()
+	if name == "":
+		_set_status("Type a layout name first.")
+		return
+	if action == "save":
+		if _layout_found(name) == "" and _layouts().size() >= 20:
+			_set_status("Too many saved layouts (20): delete one first.")
+			return
+		if _send("!fwlayout save " + name):
+			_set_status("Saving layout '" + name + "'...")
+	else:
+		var found = _layout_found(name)
+		if found == "":
+			_set_status("No saved layout called '" + name + "'.")
+			return
+		if action == "apply":
+			if _send("!fwlayout apply " + found):
+				_set_status("Applied '" + found + "': all launchers replaced. Close this menu and look around.")
+				close()
+		elif _send("!fwlayout delete " + found):
+			layout_edit.text = ""
+			_set_status("Deleted layout '" + found + "'.")
+
+
+# the server's rule: letters, digits, _ and -, at most 24; spaces become _
+func _clean_name(text):
+	var name = ""
+	for c in text.strip_edges():
+		if c == " ":
+			name += "_"
+		elif (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "-" or c == "_":
+			name += c
+	return name.left(24)
 
 
 # the server keeps them (fireworkpresets.txt) and sends the list as wpq: lines, which map_themes collects
@@ -508,15 +605,8 @@ func _presets():
 	return hud.map_themes.fw_presets if hud != null and hud.map_themes != null else {}
 
 
-# the server's rule: letters, digits, _ and -, at most 24; spaces become _
 func _preset_name():
-	var name = ""
-	for c in preset_edit.text.strip_edges():
-		if c == " ":
-			name += "_"
-		elif (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "-" or c == "_":
-			name += c
-	return name.left(24)
+	return _clean_name(preset_edit.text)
 
 
 func _save_preset():
@@ -869,6 +959,12 @@ func _on_button(action):
 			settings[FireworksScript.F_SHAPESET] = 0
 			_show_settings()
 			restart_in = RESTART_DELAY
+		"layout_save":
+			_on_layout("save")
+		"layout_apply":
+			_on_layout("apply")
+		"layout_delete":
+			_on_layout("delete")
 		"preset_save":
 			_save_preset()
 		"preset_delete":
