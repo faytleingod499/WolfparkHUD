@@ -1,3 +1,7 @@
+## 1.31.0
+- Map Themes: ten themes can now be switched and configured on the server: winter, christmas, halloween, valentines, newyears, fourthofjuly, spring, summer, fall and easter. Each has its own dates, snowfall, snow blanket, falling particles (leaves, petals, confetti, fireflies, hearts, embers) and sky tint, so for example summer can have snow.
+- New falling-particle effects and a configurable sky color for any theme. Older HUDs still see winter and christmas only. Needs the updated Map Themes plugin on the server (!mapset).
+
 ## 1.30.1
 - Fireworks launcher menu: the start delay is now three separate boxes for hours, minutes and seconds (minutes and seconds stop at 59, hours at 1; the total is at most one hour). Replaces the single text box of 1.30.0.
 

@@ -23,7 +23,8 @@ const KIND_CANDYCANE = 4
 const KIND_LAUNCHER = 5
 const LAUNCHER_TOP = 0.95 # where the rockets leave the launcher, at 100 %
 const LAUNCHER_REACH = 2.6 # how near an admin must stand to open a launcher's menu
-const MAP_PROTOCOL = 3 # 2: knows fireworks, 3: takes the catch-up part of a show line
+const MAP_PROTOCOL = 4 # 2: knows fireworks, 3: takes the catch-up part of a show line, 4: the wpn: line (all themes)
+const PARTICLE_NAMES = ["none", "leaves", "petals", "confetti", "fireflies", "hearts", "embers"]
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const GROUND_MASK = 1 # the map's own collision layer (players are on 8)
 
@@ -36,8 +37,10 @@ var pending_rev = -1
 var pending_parts = {}
 var pending_count = 0
 var pending_since = 0
-var theme = 0 # 0 off, 1 winter, 2 christmas
+var theme = 0 # 0 off, then the server's list: winter, christmas, halloween, valentines, newyears, fourthofjuly, spring, summer, fall, easter
 var snow = false # snowfall
+var particles = 0 # 0 none, 1 leaves, 2 petals, 3 confetti, 4 fireflies, 5 hearts, 6 embers (PARTICLE_NAMES)
+var sky_color = null # a Color to tint the sky and fog with, or null for the game's own
 var cover = false # the snow blanket on every surface that faces up
 var items = [] # [kind, Vector3, rotation degrees, size percent] and for launchers also [id, settings]
 var dirty = false
@@ -46,6 +49,8 @@ var local_off = false # this player turned the weather/theme off with the cloud 
 var root = null # Spatial under the main zone holding the decorations
 var snow_node = null # close flakes around the camera
 var snow_far = null # bigger flakes far around, so it snows across the whole map
+var particle_node = null # leaves, petals, confetti, fireflies, hearts or embers around the camera
+var particle_moved_once = false
 var snow_moved_once = false
 var zone_node = null
 var res = {} # meshes and materials made here, freed with this node
@@ -116,6 +121,8 @@ func _forget():
 	theme = 0
 	snow = false
 	cover = false
+	particles = 0
+	sky_color = null
 	items = []
 	dirty = true
 	if fireworks != null:
@@ -133,7 +140,7 @@ func capture(lines):
 		# a player's line always carries their coloured name, so a player can't fake one of these
 		if line.find("[color=") == -1:
 			var body = line.strip_edges()
-			if body.begins_with("wpm:"):
+			if body.begins_with("wpm:") or body.begins_with("wpn:"):
 				lines.remove(i)
 				took = true
 				_take_line(body)
@@ -146,13 +153,19 @@ func capture(lines):
 	return took
 
 
+# wpm:<rev>:<part>:<parts>:<theme>:<snow>:<items> (HUDs before 1.31.0 only read this one; the server sends it to protocol 3)
+# wpn:<rev>:<part>:<parts>:<theme>:<flags>:<sky>:<items>   flags = 1 snowfall + 2 snow blanket + 4 * particles; sky = hex or 0
 func _take_line(body):
 	var parts = body.split(":", true)
-	if parts.size() < 7:
+	var modern = parts[0] == "wpn"
+	var items_at = 7 if modern else 6
+	if parts.size() < items_at + 1:
 		return
 	for k in range(1, 6):
 		if not parts[k].is_valid_integer():
 			return
+	if modern and not (parts[6] == "0" or (parts[6].length() == 6 and parts[6].is_valid_html_color())):
+		return
 	var rev = int(parts[1])
 	var part = int(parts[2])
 	var count = int(parts[3])
@@ -165,7 +178,7 @@ func _take_line(body):
 		pending_parts = {}
 		pending_count = count
 		pending_since = OS.get_ticks_msec()
-	pending_parts[part] = parts[6]
+	pending_parts[part] = parts[items_at]
 	if pending_parts.size() < pending_count:
 		return
 	var all = []
@@ -175,10 +188,19 @@ func _take_line(body):
 	revision = rev
 	pending_rev = -1
 	pending_parts = {}
-	theme = int(clamp(int(parts[4]), 0, 2))
-	# 0 nothing, 1 snowfall, 2 snowfall and the snow blanket
-	snow = int(parts[5]) >= 1
-	cover = int(parts[5]) >= 2
+	theme = int(clamp(int(parts[4]), 0, 40))
+	if modern:
+		var flags = int(parts[5])
+		snow = flags & 1 != 0
+		cover = flags & 2 != 0
+		particles = int(clamp((flags >> 2) & 15, 0, PARTICLE_NAMES.size() - 1))
+		sky_color = Color(parts[6]) if parts[6] != "0" else null
+	else:
+		# 0 nothing, 1 snowfall, 2 snowfall and the snow blanket
+		snow = int(parts[5]) >= 1
+		cover = int(parts[5]) >= 2
+		particles = 0
+		sky_color = Color("#e9eef2") if cover else null
 	items = parse_items(PoolStringArray(all).join(";"))
 	dirty = true
 
@@ -273,7 +295,8 @@ func _physics_process(_delta):
 		dirty = false
 		_build(zone)
 	_follow_snow()
-	if cover and _theme_shown():
+	_follow_particles()
+	if sky_color != null and _theme_shown():
 		_winter_sky(true)
 
 
@@ -304,6 +327,9 @@ func _clear():
 	if snow_far != null and is_instance_valid(snow_far):
 		snow_far.queue_free()
 	snow_far = null
+	if particle_node != null and is_instance_valid(particle_node):
+		particle_node.queue_free()
+	particle_node = null
 
 
 # the theme itself (decorations, snow) is shown; launchers are shown either way
@@ -344,6 +370,10 @@ func _build(zone):
 		snow_moved_once = false
 		zone.add_child(snow_node)
 		zone.add_child(snow_far)
+	if particles != 0 and shown:
+		particle_node = _make_particles(particles)
+		particle_moved_once = false
+		zone.add_child(particle_node)
 	if cover and shown:
 		_apply_cover(zone)
 
@@ -462,6 +492,126 @@ func _make_snow_far():
 	res["snow_far_mesh"] = quad
 	res["snow_far_process"] = pm
 	return p
+
+
+# --- the other particles (leaves, petals, confetti, fireflies, hearts, embers), one emitter that follows the camera ---
+# [amount, lifetime, box (x, y, z extents), height above the camera, gravity, speed, spread degrees, quad size, texture,
+#  color ramp (first, second, third), fade in and out, spin]
+const PARTICLE_LOOKS = {
+	1: [260, 9.0, Vector3(14, 1, 14), 9.0, Vector3(0.5, -0.9, 0.3), 0.4, 25.0, Vector2(0.17, 0.1), "leaf",
+		[Color("#b5541b"), Color("#d99a22"), Color("#8a2f14")], false, 3.0],
+	2: [260, 9.0, Vector3(14, 1, 14), 9.0, Vector3(0.4, -0.55, 0.2), 0.3, 25.0, Vector2(0.11, 0.07), "leaf",
+		[Color("#ffd0e0"), Color("#ffffff"), Color("#f7a8c4")], false, 2.5],
+	3: [420, 6.0, Vector3(13, 1, 13), 9.0, Vector3(0.1, -1.1, 0.1), 1.0, 30.0, Vector2(0.08, 0.05), "square",
+		[Color("#ff4060"), Color("#40a0ff"), Color("#ffd23a")], false, 6.0],
+	4: [70, 7.0, Vector3(12, 1.5, 12), 0.5, Vector3(0, 0.02, 0), 0.35, 180.0, Vector2(0.12, 0.12), "soft",
+		[Color("#fff27a"), Color("#d8ff6a"), Color("#fff9b0")], true, 0.0],
+	5: [150, 9.0, Vector3(13, 1, 13), 9.0, Vector3(0.2, -0.45, 0.1), 0.25, 20.0, Vector2(0.17, 0.17), "heart",
+		[Color("#ff5f8a"), Color("#ff9ab5"), Color("#e8326a")], false, 1.0],
+	6: [200, 5.0, Vector3(12, 0.5, 12), -1.5, Vector3(0.15, 0.9, 0.1), 0.5, 20.0, Vector2(0.06, 0.06), "soft",
+		[Color("#ff8a1e"), Color("#ffb347"), Color("#ff4a1a")], true, 0.0],
+}
+
+
+func _make_particles(kind):
+	var look = PARTICLE_LOOKS[kind]
+	var p = CPUParticles.new()
+	p.name = "WolfparkParticles"
+	p.amount = look[0]
+	p.lifetime = look[1]
+	p.preprocess = look[1]
+	p.local_coords = false
+	p.emission_shape = CPUParticles.EMISSION_SHAPE_BOX
+	p.emission_box_extents = look[2]
+	p.direction = Vector3(0, 1, 0) if look[4].y > 0.0 else Vector3(0, -1, 0)
+	p.spread = look[6]
+	p.gravity = look[4]
+	p.initial_velocity = look[5]
+	p.initial_velocity_random = 0.5
+	p.scale_amount = 1.0
+	p.scale_amount_random = 0.5
+	if look[11] > 0.0:
+		p.angle = 0.0
+		p.angle_random = 1.0
+		p.angular_velocity = look[11] * 60.0
+		p.angular_velocity_random = 1.0
+	var ramp = Gradient.new()
+	ramp.set_color(0, look[9][0])
+	ramp.set_color(1, look[9][1])
+	ramp.add_point(0.5, look[9][2])
+	p.color_initial_ramp = ramp
+	if look[10]:
+		# fade in and out over the life (fireflies blink, embers die away)
+		var fade = Gradient.new()
+		fade.set_color(0, Color(1, 1, 1, 0))
+		fade.set_color(1, Color(1, 1, 1, 0))
+		fade.add_point(0.25, Color(1, 1, 1, 1))
+		fade.add_point(0.7, Color(1, 1, 1, 0.8))
+		p.color_ramp = fade
+	var quad = QuadMesh.new()
+	quad.size = look[7]
+	var mat = SpatialMaterial.new()
+	mat.flags_unshaded = true
+	mat.flags_transparent = true
+	mat.vertex_color_use_as_albedo = true
+	mat.params_billboard_mode = SpatialMaterial.BILLBOARD_PARTICLES
+	mat.params_cull_mode = SpatialMaterial.CULL_DISABLED
+	if look[8] != "square":
+		mat.albedo_texture = _shape_texture(look[8])
+	quad.material = mat
+	p.mesh = quad
+	res["particle_mesh"] = quad
+	res["particle_kind"] = kind
+	return p
+
+
+# small textures made in code: a leaf (pointed ellipse), a heart, a soft dot
+func _shape_texture(name):
+	if name == "soft":
+		return _flake_texture()
+	var key = "shape_" + name
+	if res.has(key):
+		return res[key]
+	var size = 32
+	var img = Image.new()
+	img.create(size, size, false, Image.FORMAT_RGBA8)
+	img.lock()
+	for y in range(size):
+		for x in range(size):
+			var u = (x + 0.5) / size * 2.0 - 1.0
+			var v = 1.0 - (y + 0.5) / size * 2.0
+			var inside = false
+			if name == "heart":
+				var a = u * 1.15
+				var b = v * 1.15 + 0.15
+				inside = pow(a * a + b * b - 1.0, 3.0) - a * a * b * b * b < 0.0
+			else:
+				# a leaf: an ellipse along x, pointed at both ends
+				inside = abs(v) < 0.5 * (1.0 - abs(u)) * 1.1 + 0.08 * (1.0 - abs(u)) and abs(u) < 0.96
+			img.set_pixel(x, y, Color(1, 1, 1, 1.0 if inside else 0.0))
+	img.unlock()
+	var tex = ImageTexture.new()
+	tex.create_from_image(img, Texture.FLAG_FILTER)
+	res[key] = tex
+	return tex
+
+
+func _follow_particles():
+	if particle_node == null or not is_instance_valid(particle_node):
+		return
+	var camera = particle_node.get_viewport().get_camera()
+	if camera == null:
+		return
+	var up = PARTICLE_LOOKS[res.get("particle_kind", 1)][3]
+	var want = camera.global_transform.origin + Vector3(0, up, 0)
+	var now = particle_node.global_transform.origin
+	if particle_moved_once and Vector2(want.x - now.x, want.z - now.z).length() < 4.0 and abs(want.y - now.y) < 4.0:
+		return
+	var jump = not particle_moved_once or want.distance_to(now) > 15.0
+	particle_moved_once = true
+	particle_node.global_transform = Transform(Basis(), want)
+	if jump:
+		particle_node.restart()
 
 
 func _follow_snow():
@@ -990,9 +1140,8 @@ func _cover_override(node):
 		node.material_override = copy
 
 
-# the game's WorldEnvironment script (game_worldenv.gd) eases its colors towards des_color every frame; while the
-# blanket is on (and it isn't raining) the sky and fog get a cooler winter white. _rain_env(rain, true) puts it back.
-const WINTER_SKY = Color("#e9eef2")
+# the game's WorldEnvironment script (game_worldenv.gd) eases its colors towards des_color every frame; while the theme
+# has a sky color (and it isn't raining) the sky and fog get that tint. _rain_env(rain, true) puts it back.
 var sky_env = null
 
 
@@ -1004,8 +1153,8 @@ func _winter_sky(on):
 			var env = scene.find_node("WorldEnvironment", true, false) if scene != null else null
 			if env != null and env.get("des_color") != null and env.has_method("_rain_env"):
 				sky_env = env
-		if sky_env != null and not sky_env.rain:
-			sky_env.des_color = WINTER_SKY
+		if sky_env != null and not sky_env.rain and sky_color != null:
+			sky_env.des_color = sky_color
 	elif sky_env != null:
 		if is_instance_valid(sky_env):
 			sky_env._rain_env(sky_env.rain, true)
