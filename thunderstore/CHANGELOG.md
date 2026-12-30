@@ -1,3 +1,7 @@
+## 1.32.0
+- Fireworks launcher menu: saved configurations. Type a name and press Save as to keep the settings, Load... brings one back, Delete removes it. They are kept on the server (a readable fireworkpresets.txt, one section per configuration), so every admin sees the same list. Needs the updated Map Themes plugin.
+- Up to 100 fireworks launchers (was 40); more rockets and bursts can fly at once in a big show.
+
 ## 1.31.0
 - Map Themes: ten themes can now be switched and configured on the server: winter, christmas, halloween, valentines, newyears, fourthofjuly, spring, summer, fall and easter. Each has its own dates, snowfall, snow blanket, falling particles (leaves, petals, confetti, fireflies, hearts, embers) and sky tint, so for example summer can have snow.
 - New falling-particle effects and a configurable sky color for any theme. Older HUDs still see winter and christmas only. Needs the updated Map Themes plugin on the server (!mapset).

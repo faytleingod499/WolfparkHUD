@@ -13,6 +13,8 @@ const RESTART_DELAY = 0.35 # after the last change, the preview starts over
 const LOOP_PAUSE = 0.9
 const DROPDOWN_HEIGHT = 260
 const SET_COLUMNS = 6
+const PRESET_DROP = -2 # the drop-down code for the presets list (the others are setting fields)
+const PRESET_MAX = 30 # the server's limit
 
 # label, settings field, how to show it (names / color / num / tenths), unit or names
 const ROWS = [
@@ -56,6 +58,7 @@ var drop_items = null
 var set_box = null # the "which shapes" pick-list
 var set_buttons = {} # shape number -> its toggle button
 
+var preset_edit = null # the name box
 var open_id = -1
 var settings = []
 var saved = []
@@ -165,6 +168,7 @@ func open(item):
 	saved = item[5].duplicate()
 	settings = item[5].duplicate()
 	title.text = "Firework launcher " + str(open_id)
+	hud._send_hidden("!fwpreset list")
 	_show_settings()
 	_set_status("")
 	panel.visible = true
@@ -303,6 +307,7 @@ func _make_panel():
 	hud._add_tooltip(checks["inshows"], "Joins shows", "Fires in !fireworks shows and the shows people buy with wolf coins. !fwfire and Save and fire still work when it is off.")
 
 	_make_set_box(column, font)
+	_make_preset_row(column, font)
 
 	var bottom = HBoxContainer.new()
 	bottom.add_constant_override("separation", 6)
@@ -344,6 +349,10 @@ func _make_drop_row(grid, label_text, field, font):
 
 
 func _drop_names(field):
+	if field == PRESET_DROP:
+		var names = _presets().keys()
+		names.sort()
+		return names
 	return FireworksScript.SHAPE_MODES if field == FireworksScript.F_SHAPEMODE else FireworksScript.SHAPES
 
 
@@ -367,7 +376,7 @@ func _open_drop(field):
 	drop_items.add_constant_override("separation", 1)
 	drop_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drop_scroll.add_child(drop_items)
-	var current = settings[field]
+	var current = settings[field] if field >= 0 else -1
 	for i in range(names.size()):
 		var item = Button.new()
 		item.text = ("> " if i == current else "") + names[i]
@@ -404,6 +413,12 @@ func _close_drop():
 
 
 func _on_drop_pick(field, index):
+	if field == PRESET_DROP:
+		var names = _drop_names(field)
+		_close_drop()
+		if index < names.size():
+			_load_preset(names[index])
+		return
 	settings[field] = index
 	_close_drop()
 	_update_labels()
@@ -456,6 +471,96 @@ func _on_set_toggled(on, shape):
 		settings[FireworksScript.F_SHAPESET] &= ~bit
 	_update_labels()
 	restart_in = RESTART_DELAY
+
+
+# --- saved configurations (kept on this computer; they work for any launcher) ---
+
+func _make_preset_row(column, font):
+	var line = HBoxContainer.new()
+	line.add_constant_override("separation", 6)
+	column.add_child(line)
+	var label = Label.new()
+	label.text = "Saved configurations:"
+	label.add_color_override("font_color", Color(0.85, 1.0, 1.0))
+	if font != null:
+		label.add_font_override("font", font)
+	line.add_child(label)
+	var pick = Button.new()
+	pick.text = "Load..."
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.rect_min_size = Vector2(110, 0)
+	hud._glass_button(pick)
+	pick.connect("pressed", self, "_on_drop_pressed", [PRESET_DROP])
+	line.add_child(pick)
+	drop_buttons[PRESET_DROP] = pick
+	preset_edit = LineEdit.new()
+	preset_edit.placeholder_text = "name"
+	preset_edit.max_length = 24
+	preset_edit.rect_min_size = Vector2(160, 0)
+	line.add_child(preset_edit)
+	line.add_child(_button("Save as", "preset_save"))
+	line.add_child(_button("Delete", "preset_delete"))
+	hud._add_tooltip(pick, "Saved configurations", "Type a name and press Save as to keep the settings above. Load... brings one back (press Save to use it on this launcher). Kept on this computer.")
+
+
+# the server keeps them (fireworkpresets.txt) and sends the list as wpq: lines, which map_themes collects
+func _presets():
+	return hud.map_themes.fw_presets if hud != null and hud.map_themes != null else {}
+
+
+# the server's rule: letters, digits, _ and -, at most 24; spaces become _
+func _preset_name():
+	var name = ""
+	for c in preset_edit.text.strip_edges():
+		if c == " ":
+			name += "_"
+		elif (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "-" or c == "_":
+			name += c
+	return name.left(24)
+
+
+func _save_preset():
+	var name = _preset_name()
+	if name == "":
+		_set_status("Type a name first.")
+		return
+	var have = _presets()
+	var replaced = false
+	for key in have.keys():
+		if str(key).to_lower() == name.to_lower():
+			replaced = true
+	if not replaced and have.size() >= PRESET_MAX:
+		_set_status("Too many saved configurations (%d): delete one first." % PRESET_MAX)
+		return
+	if _send("!fwpreset save " + name + " " + FireworksScript.settings_text(settings)):
+		_set_status(("Replaced " if replaced else "Saved ") + "'" + name + "'.")
+
+
+func _load_preset(name):
+	var have = _presets()
+	if not have.has(name):
+		return
+	var loaded = FireworksScript.parse_settings(have[name])
+	loaded[0] = settings[0] # the version stays what this launcher has
+	settings = loaded
+	preset_edit.text = name
+	_show_settings()
+	_restart_preview()
+	_set_status("Loaded '" + name + "'. Press Save to use it on this launcher.")
+
+
+func _delete_preset():
+	var name = _preset_name()
+	var found = ""
+	for key in _presets().keys():
+		if str(key).to_lower() == name.to_lower():
+			found = str(key)
+	if found == "":
+		_set_status("No saved configuration called '" + name + "'.")
+		return
+	if _send("!fwpreset delete " + found):
+		preset_edit.text = ""
+		_set_status("Deleted '" + found + "'.")
 
 
 func _button(text, action):
@@ -593,6 +698,8 @@ func _update_labels():
 		delay_label.text = "Start delay in shows: " + _time_text(settings[FireworksScript.F_DELAY])
 	var mode_shape = settings[FireworksScript.F_SHAPEMODE]
 	for field in drop_buttons.keys():
+		if field < 0:
+			continue # the saved-configurations button keeps its own text
 		var names = _drop_names(field)
 		drop_buttons[field].text = names[clamp(settings[field], 0, names.size() - 1)] + "   v"
 	rows[FireworksScript.F_SHAPE].get_child(0).text = "Shape" if mode_shape == 0 else "Shape (when none are ticked)"
@@ -762,6 +869,10 @@ func _on_button(action):
 			settings[FireworksScript.F_SHAPESET] = 0
 			_show_settings()
 			restart_in = RESTART_DELAY
+		"preset_save":
+			_save_preset()
+		"preset_delete":
+			_delete_preset()
 		"defaults":
 			settings = FireworksScript.default_settings()
 			_show_settings()

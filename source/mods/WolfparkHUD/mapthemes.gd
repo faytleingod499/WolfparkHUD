@@ -49,6 +49,9 @@ var local_off = false # this player turned the weather/theme off with the cloud 
 var root = null # Spatial under the main zone holding the decorations
 var snow_node = null # close flakes around the camera
 var snow_far = null # bigger flakes far around, so it snows across the whole map
+var fw_presets = {} # the saved firework configurations (name -> settings text) the server sent (wpq: lines)
+var _wpq_parts = {}
+var _wpq_count = 0
 var particle_node = null # leaves, petals, confetti, fireflies, hearts or embers around the camera
 var particle_moved_once = false
 var snow_moved_once = false
@@ -144,6 +147,10 @@ func capture(lines):
 				lines.remove(i)
 				took = true
 				_take_line(body)
+			elif body.begins_with("wpq:"):
+				lines.remove(i)
+				took = true
+				_take_presets(body)
 			elif body.begins_with("wpk:"):
 				lines.remove(i)
 				took = true
@@ -151,6 +158,35 @@ func capture(lines):
 					fireworks.take_show(body)
 		i -= 1
 	return took
+
+
+# wpq:<part>:<parts>:<name>=<settings>;<name>=<settings>...  (the saved firework configurations, sent when the menu asks)
+func _take_presets(body):
+	var parts = body.split(":", true)
+	if parts.size() < 4 or not parts[1].is_valid_integer() or not parts[2].is_valid_integer():
+		return
+	var part = int(parts[1])
+	var count = int(parts[2])
+	if count < 1 or count > 20 or part < 1 or part > count:
+		return
+	# a batch of lines is read last to first, so parts can arrive in any order: only a different count starts over
+	if _wpq_count != count:
+		_wpq_parts = {}
+	_wpq_count = count
+	_wpq_parts[part] = parts[3]
+	if _wpq_parts.size() < count:
+		return
+	var found = {}
+	for k in range(1, count + 1):
+		if not _wpq_parts.has(k):
+			return
+		for entry in _wpq_parts[k].split(";", false):
+			var kv = entry.split("=", true)
+			if kv.size() == 2 and kv[0] != "" and found.size() < 40:
+				found[kv[0]] = kv[1]
+	fw_presets = found
+	_wpq_parts = {}
+	_wpq_count = 0
 
 
 # wpm:<rev>:<part>:<parts>:<theme>:<snow>:<items> (HUDs before 1.31.0 only read this one; the server sends it to protocol 3)

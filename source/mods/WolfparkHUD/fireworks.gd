@@ -70,8 +70,8 @@ const EFFECT_BITS = 0xFFFF
 const WHITE_END = 60 # color slider values below this are white
 
 const CLIMB_SPEED = 24.0 # meters a second, on average
-const MAX_BURSTS = 28
-const MAX_ROCKETS = 40
+const MAX_BURSTS = 40
+const MAX_ROCKETS = 100
 const MAX_LIGHTS = 4
 const MAX_EVENTS = 4000
 const SOUND_RATE = 22050
@@ -190,11 +190,11 @@ func _start_entry(seed_value, entry, elapsed, may_wait):
 		return # the same show again (a catch-up for something we already have)
 	var launcher = map.launcher(id)
 	if launcher == null:
-		if may_wait and pending_entries.size() < 60:
+		if may_wait and pending_entries.size() < 120:
 			pending_entries.append([seed_value, entry, elapsed, OS.get_ticks_msec()])
 		return
 	shows_taken[key] = true
-	if shows_taken.size() > 64:
+	if shows_taken.size() > 256:
 		shows_taken.erase(shows_taken.keys()[0])
 	var settings = parse_settings(bits[1]) if bits.size() > 1 else launcher[5]
 	schedule(map.launcher_top(id), settings, seed_value, id, false, elapsed)
