@@ -895,6 +895,7 @@ func _on_delay_typing(text, edit, highest, with_dot):
 	if clean != text:
 		edit.text = clean
 		edit.caret_position = clean.length()
+	_apply_delay_boxes(false) # take the number while it is typed: the buttons don't take focus, so leaving the box never fires
 
 
 func _on_delay_entered(_text, edit):
@@ -903,7 +904,7 @@ func _on_delay_entered(_text, edit):
 
 
 # hours, minutes and seconds added together (a box left empty counts as 0; seconds may have a decimal)
-func _apply_delay_boxes():
+func _apply_delay_boxes(refill = true):
 	if delay_hours == null:
 		return
 	var h = _box_number(delay_hours.text)
@@ -915,7 +916,8 @@ func _apply_delay_boxes():
 			settings[FireworksScript.F_DELAY] = tenths
 			restart_in = RESTART_DELAY
 	_update_labels()
-	_fill_delay_boxes()
+	if refill:
+		_fill_delay_boxes()
 
 
 # -1 when the text isn't a number
@@ -957,6 +959,8 @@ func _on_check(on, key):
 
 
 func _on_button(action):
+	if action in ["save", "fire"]:
+		_apply_delay_boxes() # whatever is still in a delay box counts
 	match action:
 		"close":
 			close()

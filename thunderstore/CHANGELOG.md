@@ -1,3 +1,6 @@
+## 1.33.2
+- Fireworks launcher menu: the start delay boxes now count as you type (the delay label updates at once) and whatever is in them when you press Save or Save and fire. Before, the number only registered after clicking another box.
+
 ## 1.33.1
 - Fireworks launcher menu: typing the letter L in a name or number box no longer closes the menu (L still closes it when you are not typing, and Escape always does).
 
