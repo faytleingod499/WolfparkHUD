@@ -899,10 +899,10 @@ func _on_delay_typing(text, edit, highest, with_dot):
 	_apply_delay_boxes(false) # take the number while it is typed: the buttons don't take focus, so leaving the box never fires
 
 
-# clicking into a box that shows 0 clears it, so there is nothing to delete first (it comes back as 0 if you leave it empty)
+# clicking into a box clears it, whatever number is in it, so there is nothing to delete first
+# (leaving it empty counts as 0, and it shows the saved value again when you click out)
 func _on_delay_focus(edit):
-	if edit.text == "0":
-		edit.text = ""
+	edit.text = ""
 
 
 func _on_delay_entered(_text, edit):

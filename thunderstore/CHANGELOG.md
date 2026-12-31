@@ -1,3 +1,6 @@
+## 1.33.4
+- Fireworks launcher menu: clicking into a delay box now clears it whatever number is in it (an empty box counts as 0).
+
 ## 1.33.3
 - Fireworks launcher menu: clicking into a delay box that shows 0 clears it, so you can type right away (it goes back to 0 if you leave it empty).
 
