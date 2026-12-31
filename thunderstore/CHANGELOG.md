@@ -1,3 +1,6 @@
+## 1.33.1
+- Fireworks launcher menu: typing the letter L in a name or number box no longer closes the menu (L still closes it when you are not typing, and Escape always does).
+
 ## 1.33.0
 - Fireworks launcher menu: Saved layouts. Save layout keeps every launcher on the map (up to 100: where each stands and all its settings) under a name; Apply replaces all launchers with a saved layout; Delete removes it. Stored on the server in a readable fireworklayouts.txt. The older saved settings row is now called Saved launcher settings (one launcher's settings). Needs the updated Map Themes plugin.
 

@@ -137,6 +137,13 @@ func _chatting():
 	return (game_hud != null and game_hud.get("using_chat") == true) or hud._typing_field() != null
 
 
+func _typing_in_menu():
+	if panel == null or not is_instance_valid(panel):
+		return false
+	var focus = panel.get_focus_owner()
+	return focus != null and (focus is LineEdit or focus is TextEdit)
+
+
 func _input(event):
 	if event is InputEventMouseButton and event.pressed and drop_list != null and is_instance_valid(drop_list):
 		var inside = drop_list.get_global_rect().has_point(event.position)
@@ -151,6 +158,8 @@ func _input(event):
 			_close_drop()
 			get_tree().set_input_as_handled()
 			return
+		if event.scancode == KEY_L and _typing_in_menu():
+			return # L is a letter in a name or number box, not the close key
 		if event.scancode == KEY_ESCAPE or event.scancode == KEY_L:
 			close()
 			get_tree().set_input_as_handled()
