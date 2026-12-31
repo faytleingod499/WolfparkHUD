@@ -870,6 +870,7 @@ func _delay_box(line, unit, font, highest, with_dot):
 	edit.rect_min_size = Vector2(46, 0)
 	edit.connect("text_entered", self, "_on_delay_entered", [edit])
 	edit.connect("focus_exited", self, "_apply_delay_boxes")
+	edit.connect("focus_entered", self, "_on_delay_focus", [edit])
 	line.add_child(edit)
 	var label = Label.new()
 	label.text = unit
@@ -896,6 +897,12 @@ func _on_delay_typing(text, edit, highest, with_dot):
 		edit.text = clean
 		edit.caret_position = clean.length()
 	_apply_delay_boxes(false) # take the number while it is typed: the buttons don't take focus, so leaving the box never fires
+
+
+# clicking into a box that shows 0 clears it, so there is nothing to delete first (it comes back as 0 if you leave it empty)
+func _on_delay_focus(edit):
+	if edit.text == "0":
+		edit.text = ""
 
 
 func _on_delay_entered(_text, edit):

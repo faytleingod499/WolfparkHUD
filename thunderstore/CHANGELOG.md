@@ -1,3 +1,6 @@
+## 1.33.3
+- Fireworks launcher menu: clicking into a delay box that shows 0 clears it, so you can type right away (it goes back to 0 if you leave it empty).
+
 ## 1.33.2
 - Fireworks launcher menu: the start delay boxes now count as you type (the delay label updates at once) and whatever is in them when you press Save or Save and fire. Before, the number only registered after clicking another box.
 
