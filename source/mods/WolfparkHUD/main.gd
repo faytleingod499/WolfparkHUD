@@ -25,8 +25,11 @@ const COLOR_BLACK_START = 0.92
 const DEFAULT_CHAT_COLOR = "87CEEB" # sky blue, what the server gives its messages unless the owner changed it
 const MapThemesScript = preload("res://mods/WolfparkHUD/mapthemes.gd")
 const LauncherMenuScript = preload("res://mods/WolfparkHUD/launcher_menu.gd")
+const ShowManagerScript = preload("res://mods/WolfparkHUD/show_manager.gd")
 
 var steam = null
+var show_manager = null # the fireworks show manager window (show_manager.gd)
+var show_button # opens it (admins only)
 var launcher_menu = null # the admin menu for a fireworks launcher (launcher_menu.gd)
 var map_themes = null # seasonal map decorations from the server (mapthemes.gd)
 var layer
@@ -259,6 +262,10 @@ func _ready():
 	launcher_menu.name = "LauncherMenu"
 	launcher_menu.hud = self
 	add_child(launcher_menu)
+	show_manager = ShowManagerScript.new()
+	show_manager.name = "ShowManager"
+	show_manager.hud = self
+	add_child(show_manager)
 	_load_config()
 	compact_button.rect_position = panel.rect_position
 	_sync_color_slider()
@@ -382,6 +389,16 @@ func _build_ui():
 	_glass_button(color_button)
 	info.add_child(color_button)
 	_add_tooltip(color_button, "Message colour", "The colour of server messages in your chat")
+
+	show_button = Button.new()
+	show_button.text = "Shows"
+	show_button.focus_mode = Control.FOCUS_NONE
+	show_button.rect_min_size = Vector2(24, 20)
+	show_button.visible = false
+	show_button.connect("pressed", self, "_on_show_button")
+	_glass_button(show_button)
+	info.add_child(show_button)
+	_add_tooltip(show_button, "Fireworks show manager", "Admins: plan and place fireworks launchers on a grid")
 
 	weather_button = Button.new()
 	weather_button.focus_mode = Control.FOCUS_NONE
@@ -1144,6 +1161,8 @@ func _refresh():
 	title_label.text = title_text
 	title_label.add_color_override("font_color", title_color)
 	admin_button.visible = is_admin
+	if show_button.visible != is_admin:
+		show_button.visible = is_admin
 	help_button.visible = true
 	# the cloud only shows while the server has a weather/theme on
 	var themed = map_themes != null and map_themes.map_on and map_themes.theme != 0
@@ -3321,6 +3340,11 @@ func _on_color_reset():
 	_sync_color_slider()
 	color_button.update()
 	_save_config()
+
+
+func _on_show_button():
+	if show_manager != null:
+		show_manager.toggle()
 
 
 func _on_weather_toggle():

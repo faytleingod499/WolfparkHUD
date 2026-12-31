@@ -1,3 +1,9 @@
+## 1.34.0
+- New: Fireworks Show Manager (admins only). A "Shows" button on the HUD opens a window to make a layout around where you stand, with a grid drawn in the world (each grid square holds 3 x 3 launcher spots, one launcher wide each, so launchers can sit right next to each other).
+- Place mode: a ghost launcher follows your mouse and snaps to a spot; click to place. Grab and move mode: press on a launcher and let go on another spot. Select mode: click a launcher to see it.
+- The launchers of a layout are listed in the window; click one to see its settings without walking up to it, and Edit settings opens the usual launcher menu. The old L menu, saved launcher settings and saved layouts still work.
+- Needs the updated server plugin (!fwgrid). The timeline comes in the next version.
+
 ## 1.33.4
 - Fireworks launcher menu: clicking into a delay box now clears it whatever number is in it (an empty box counts as 0).
 

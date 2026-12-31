@@ -154,6 +154,11 @@ func capture(lines):
 				lines.remove(i)
 				took = true
 				_take_layouts(body)
+			elif body.begins_with("wpg:"):
+				lines.remove(i)
+				took = true
+				if hud != null and hud.show_manager != null:
+					hud.show_manager.take_line(body)
 			elif body.begins_with("wpq:"):
 				lines.remove(i)
 				took = true
