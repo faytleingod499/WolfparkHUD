@@ -84,6 +84,7 @@ var muted = false
 
 var res = {}
 var clock = 0.0
+var show_from = null # the clock when the last whole show started (for the show manager's timeline)
 var shows_taken = {} # "<seed>_<launcher id>" of shows already scheduled (a catch-up line must not play them twice)
 var pending_entries = [] # [seed, entry, elapsed, time received] waiting for their launcher to be known
 var pending_timer = 0.0
@@ -169,6 +170,7 @@ func take_show(body):
 	if parts[2] == "stop":
 		stop_all()
 		pending_entries = []
+		show_from = null
 		return
 	if muted or map == null:
 		return
@@ -176,6 +178,8 @@ func take_show(body):
 	if parts.size() > 3 and parts[3].is_valid_integer():
 		elapsed = max(0, int(parts[3])) / 10.0
 	var seed_value = int(parts[1])
+	if parts[2].find("_") == -1: # !fwfire sends one launcher with its settings (after a "_"); a show sends only ids
+		show_from = clock - elapsed
 	for entry in parts[2].split("-", false):
 		_start_entry(seed_value, entry, elapsed, true)
 
@@ -297,6 +301,7 @@ func _process(delta):
 				res["sound_" + name] = made[name]
 	if events.empty() and live.empty() and sounds_due.empty():
 		clock = 0.0 # keeps the numbers small between shows
+		show_from = null
 		_warm_sounds()
 		return
 	clock += delta

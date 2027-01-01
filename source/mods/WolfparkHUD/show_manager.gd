@@ -7,6 +7,7 @@ extends Node
 # with WASD (Shift is faster, the mouse wheel zooms).
 
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
+const TimelineScript = preload("res://mods/WolfparkHUD/show_timeline.gd")
 const LOCK_ID = "WOLFPARK_SHOW"
 const SPOT = 0.94
 const SQUARES = 5 # grid squares drawn each way around the cursor
@@ -30,6 +31,13 @@ var status = null
 var layout_drop = null
 var name_edit = null
 var list = null
+var listed = [] # the launcher ids in the list, in its order
+var by_id = {} # launcher id -> its item, see _item
+var by_id_for = null
+var time_panel = null # the timeline along the bottom (show_timeline.gd)
+var timeline = null
+var time_label = null
+var time_check = null
 var info_label = null
 var copy_check = null
 var mode_buttons = []
@@ -138,6 +146,17 @@ func _place_panel():
 	if panel != null and panel.visible:
 		var size = panel.get_viewport_rect().size
 		panel.rect_position = Vector2(size.x - panel.rect_size.x - 12, 70).floor()
+		_place_timeline()
+
+
+# along the bottom, right of the chat
+func _place_timeline():
+	if time_panel == null:
+		return
+	var size = panel.get_viewport_rect().size
+	time_panel.visible = is_open and time_check.pressed
+	time_panel.rect_size = Vector2(size.x * 0.7 - 12, 0)
+	time_panel.rect_position = Vector2(size.x * 0.3, size.y - time_panel.rect_size.y - 12).floor()
 
 
 func close():
@@ -146,6 +165,7 @@ func close():
 	have_spot = false
 	if panel != null:
 		panel.visible = false
+		time_panel.visible = false
 	waiting.clear()
 	_release_typing()
 	_clear_world()
@@ -258,7 +278,16 @@ func _make_panel():
 	birds_check.text = "Look from above"
 	birds_check.pressed = true
 	birds_check.focus_mode = Control.FOCUS_NONE
-	column.add_child(birds_check)
+	time_check = CheckBox.new()
+	time_check.text = "Timeline"
+	time_check.pressed = true
+	time_check.focus_mode = Control.FOCUS_NONE
+	time_check.connect("toggled", self, "_on_time_toggled")
+	var checks = HBoxContainer.new()
+	checks.add_constant_override("separation", 14)
+	checks.add_child(birds_check)
+	checks.add_child(time_check)
+	column.add_child(checks)
 	level_label = Label.new()
 	column.add_child(level_label)
 	var keys = Label.new()
@@ -293,6 +322,73 @@ func _make_panel():
 	status.autowrap = true
 	status.add_color_override("font_color", Color(1.0, 0.9, 0.5))
 	column.add_child(status)
+	_make_timeline()
+
+
+func _make_timeline():
+	time_panel = PanelContainer.new()
+	time_panel.visible = false
+	time_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	time_panel.add_stylebox_override("panel", hud._glass(Color(0.06, 0.12, 0.18, 0.85), Color(0.55, 1.0, 1.0, 0.5), 10, 6))
+	hud.layer.add_child(time_panel)
+	var column = VBoxContainer.new()
+	column.add_constant_override("separation", 4)
+	time_panel.add_child(column)
+	var top = HBoxContainer.new()
+	column.add_child(top)
+	time_label = Label.new()
+	time_label.clip_text = true
+	time_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(time_label)
+	top.add_child(_button("Show all", "time_all"))
+	timeline = TimelineScript.new()
+	timeline.manager = self
+	timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(timeline)
+	timeline.connect("minimum_size_changed", self, "_place_timeline_soon")
+
+
+func _place_timeline_soon():
+	call_deferred("_place_timeline")
+
+
+func _on_time_toggled(_on):
+	_place_timeline()
+
+
+# the line over the timeline: the bar under the mouse, or else the whole show
+func timeline_text():
+	if timeline == null:
+		return
+	var b = timeline.bar_of(timeline.hover)
+	if b == null:
+		b = timeline.bar_of(selected)
+	var text = "Show length " + timeline.time_text(timeline.length, true) + "   " + str(timeline.bars.size()) + (" launcher" if timeline.bars.size() == 1 else " launchers")
+	if b != null:
+		text += "   |   Launcher " + str(b["id"]) + " (" + b["name"] + "): " + timeline.time_text(b["start"], true) + " to " + timeline.time_text(b["end"], true)
+	elif _item(selected) != null:
+		text += "   |   Launcher " + str(selected) + " does not join shows"
+	time_label.text = text
+
+
+# seconds into the show that is going on, -1 when there is none
+func show_time():
+	var fw = hud.map_themes.fireworks if hud.map_themes != null else null
+	return fw.clock - fw.show_from if fw != null and fw.show_from != null else -1.0
+
+
+func shape_text(s):
+	var F = FireworksScript
+	return F.SHAPES[int(clamp(s[F.F_SHAPE], 0, F.SHAPES.size() - 1))] if s[F.F_SHAPEMODE] == 0 else "Several shapes"
+
+
+# choose a launcher, from the list or the timeline: the view from above goes there
+func select(id):
+	selected = id
+	var item = _item(id)
+	if item != null and cam != null:
+		cam_at = item[1]
+	_refresh_ui()
 
 
 func _on_button(action):
@@ -311,6 +407,8 @@ func _on_button(action):
 	elif action == "remove":
 		if selected != -1 and _send("!fwgrid remove " + str(selected)):
 			selected = -1
+	elif action == "time_all":
+		timeline.show_all()
 	elif action == "edit":
 		var item = _item(selected)
 		if item != null and hud.launcher_menu != null:
@@ -381,13 +479,8 @@ func _on_layout_picked(index):
 
 
 func _on_list_picked(index):
-	var ids = _layout_ids()
-	if index >= 0 and index < ids.size():
-		selected = ids[index]
-		var item = _item(selected)
-		if item != null and cam != null:
-			cam_at = item[1]
-		_refresh_ui()
+	if index >= 0 and index < listed.size():
+		select(listed[index])
 
 
 func _layout_ids():
@@ -398,13 +491,38 @@ func _layout_ids():
 	return []
 
 
+# the launcher with that id (looked up every frame, so there is an index of them, made again when the map's list changed)
 func _item(id):
-	if hud.map_themes == null:
+	var map = hud.map_themes
+	if map == null:
 		return null
-	for item in hud.map_themes.items:
-		if item[0] == hud.map_themes.KIND_LAUNCHER and item[4] == id:
-			return item
-	return null
+	var key = str(map.revision) + "/" + str(map.items.size())
+	if key != by_id_for:
+		by_id_for = key
+		by_id = {}
+		for item in map.items:
+			if item[0] == map.KIND_LAUNCHER:
+				by_id[item[4]] = item
+	return by_id.get(id)
+
+
+# launchers on the map that the open layout doesn't have
+func _other_ids():
+	_item(-1)
+	var mine = _layout_ids()
+	var ids = []
+	for id in by_id.keys():
+		if not mine.has(id):
+			ids.append(id)
+	ids.sort()
+	return ids
+
+
+func _layout_of(id):
+	for n in layouts.keys():
+		if layouts[n]["ids"].has(id):
+			return n
+	return ""
 
 
 func _spot_of(item):
@@ -436,6 +554,7 @@ func _refresh_ui():
 	if at != -1:
 		layout_drop.select(at)
 	list.clear()
+	listed = []
 	for id in _layout_ids():
 		var item = _item(id)
 		var text = "Launcher " + str(id)
@@ -446,13 +565,23 @@ func _refresh_ui():
 			if lv != 0:
 				text += "   level " + _signed(lv)
 		list.add_item(text)
-		if id == selected:
-			list.select(list.get_item_count() - 1)
+		listed.append(id)
+	# the rest of the map's launchers can be looked at and edited here too (they fire in the same show)
+	for id in _other_ids():
+		var where = _layout_of(id)
+		list.add_item("Launcher " + str(id) + "   " + ("in layout " + where if where != "" else "not in a layout"))
+		list.set_item_custom_fg_color(list.get_item_count() - 1, Color(0.62, 0.72, 0.78))
+		listed.append(id)
+	if listed.has(selected):
+		list.select(listed.find(selected))
+		list.ensure_current_is_visible()
 	var item2 = _item(selected)
 	if item2 == null:
 		info_label.text = "Pick a launcher in the list, or select one in the world, to see how it is set up."
 	else:
 		info_label.text = _describe(item2)
+	timeline.set_items(by_id.values(), _layout_ids())
+	timeline_text()
 	signature = _make_signature()
 
 
@@ -471,7 +600,7 @@ func _square(g):
 func _describe(item):
 	var s = item[5]
 	var F = FireworksScript
-	var shape = F.SHAPES[int(clamp(s[F.F_SHAPE], 0, F.SHAPES.size() - 1))]
+	var shape = shape_text(s)
 	var t = "Launcher %d: %s, height %d m, %d rocket(s), %d burst(s) every %.1f s\n" % [item[4], shape, s[F.F_HEIGHT], s[F.F_ROCKETS], s[F.F_REPEATS], s[F.F_INTERVAL] / 10.0]
 	t += "Start delay %.1f s, takes about %.0f s in all. " % [s[F.F_DELAY] / 10.0, F.launcher_seconds(s)]
 	t += "Joins shows: " + ("yes" if s[F.F_INSHOWS] == 1 else "no")
@@ -485,6 +614,8 @@ func _make_signature():
 		sig += "|" + str(id)
 		if item != null:
 			sig += "@" + str(_spot_of(item)) + str(item[1].y) + str(item[5])
+	for id in _other_ids():
+		sig += "|" + str(id) + str(_item(id)[5]) + _layout_of(id)
 	return sig + "#" + str(selected)
 
 
@@ -501,6 +632,8 @@ func _process(delta):
 		poll = 0.0
 		if _make_signature() != signature:
 			_refresh_ui()
+	if time_panel.visible and show_time() >= 0.0 and show_time() < timeline.length + 1.0:
+		timeline.update() # the red line moves
 	for s in waiting.keys():
 		waiting[s] -= delta
 		if waiting[s] <= 0.0 or _id_at(s) != -1:
@@ -647,7 +780,7 @@ func _ground(from, ignore = []):
 
 # over this window or the HUD itself
 func _mouse_over_panel():
-	for p in [panel, hud.panel, hud.compact_button]:
+	for p in [panel, time_panel, hud.panel, hud.compact_button]:
 		if p != null and is_instance_valid(p) and p.is_visible_in_tree() and p.get_global_rect().has_point(p.get_viewport().get_mouse_position()):
 			return true
 	return false

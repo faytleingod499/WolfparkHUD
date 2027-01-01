@@ -1,3 +1,9 @@
+## 1.36.0
+- Show Manager: a timeline along the bottom of the screen shows the whole show. Every launcher that joins shows is a bar in its own color, from its first rocket to its last spark, with a mark for every volley. All of them are visible at once, even with 100 launchers.
+- The selected launcher turns gold and its part of the show lights up. Click a bar to select its launcher (the list and the view from above follow), or point at one to see its times. The mouse wheel zooms in on a part, dragging moves along, and Show all goes back. A red line shows where a running show is.
+- The launcher list now also has the launchers that are not in the open layout, in gray. They fire in the same show, and you can look at and edit them from here.
+- Less work every frame with many launchers.
+
 ## 1.35.0
 - Show Manager: you now look straight down from above while a layout is open. WASD moves the view (Shift is faster) and the mouse wheel zooms. Treetops and roofs are cut away so you can see where you place things. Untick "Look from above" for the normal view.
 - The grid starts at the level of your feet and stays flat. It still lights up around your mouse, but the mouse no longer changes its height: Q raises it a level and E lowers it (25 cm a level, hold for more).
