@@ -90,6 +90,10 @@ var res = {}
 var clock = 0.0
 var show_from = null # the clock when the last whole show started (for the show manager's timeline)
 var shows_taken = {} # "<seed>_<launcher id>" of shows already scheduled (a catch-up line must not play them twice)
+# Every show that was started here: {seed, entry, at (the tick count it started), whole, settings}. It is also kept while the
+# weather/theme is turned off for this player, so turning it on again picks the show up where it is by now (wake).
+var running = []
+var asleep = false
 var pending_entries = [] # [seed, entry, elapsed, time received] waiting for their launcher to be known
 var pending_timer = 0.0
 var events = [] # [time, launch position, settings, seed]
@@ -174,6 +178,7 @@ func take_show(body):
 	if parts[2] == "stop":
 		stop_all()
 		pending_entries = []
+		running = []
 		show_from = null
 		return
 	if muted or map == null:
@@ -182,10 +187,52 @@ func take_show(body):
 	if parts.size() > 3 and parts[3].is_valid_integer():
 		elapsed = max(0, int(parts[3])) / 10.0
 	var seed_value = int(parts[1])
-	if parts[2].find("_") == -1: # !fwfire sends one launcher with its settings (after a "_"); a show sends only ids
+	var whole = parts[2].find("_") == -1 # !fwfire sends one launcher with its settings (after a "_"); a show sends only ids
+	if whole and not asleep:
 		show_from = clock - elapsed
 	for entry in parts[2].split("-", false):
-		_start_entry(seed_value, entry, elapsed, true)
+		_remember(seed_value, entry, elapsed, whole)
+		if not asleep:
+			_start_entry(seed_value, entry, elapsed, true)
+
+
+func _remember(seed_value, entry, elapsed, whole):
+	for r in running:
+		if r["seed"] == seed_value and r["entry"] == entry:
+			return
+	running.append({"seed": seed_value, "entry": entry, "at": OS.get_ticks_msec() - int(elapsed * 1000.0), "whole": whole})
+	if running.size() > 256:
+		running.pop_front()
+
+
+# the weather/theme was turned off: nothing is shown, but shows that are going on or start now are remembered
+func sleep():
+	asleep = true
+	stop_all()
+	pending_entries = []
+	show_from = null
+
+
+# turned on again: every remembered show goes on from where it is by now (what has flown already is skipped)
+func wake():
+	if not asleep:
+		return
+	asleep = false
+	for r in running:
+		var elapsed = (OS.get_ticks_msec() - r["at"]) / 1000.0
+		shows_taken.erase(str(r["seed"]) + "_" + str(int(r["entry"].split("_", false)[0])))
+		if r["whole"]:
+			show_from = clock - elapsed
+		_start_entry(r["seed"], r["entry"], elapsed, true)
+
+
+# left the server: nothing is going on, and a show it catches us up on after coming back is not an old one
+func forget():
+	stop_all()
+	pending_entries = []
+	running = []
+	shows_taken = {}
+	show_from = null
 
 
 func _start_entry(seed_value, entry, elapsed, may_wait):

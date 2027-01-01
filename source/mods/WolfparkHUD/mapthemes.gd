@@ -132,7 +132,7 @@ func _forget():
 	items = []
 	dirty = true
 	if fireworks != null:
-		fireworks.stop_all()
+		fireworks.forget()
 
 
 # --- the chat lines ---
@@ -166,8 +166,8 @@ func capture(lines):
 			elif body.begins_with("wpk:"):
 				lines.remove(i)
 				took = true
-				if fireworks != null and not local_off:
-					fireworks.take_show(body)
+				if fireworks != null:
+					fireworks.take_show(body) # (only remembered while it is turned off)
 		i -= 1
 	return took
 
@@ -321,8 +321,18 @@ func set_local_off(off):
 		return
 	local_off = off
 	dirty = true
-	if off and fireworks != null:
-		fireworks.stop_all()
+	if fireworks == null:
+		return
+	if off:
+		fireworks.sleep()
+	else:
+		# once the launchers are built again, so the rockets leave from the right place
+		get_tree().create_timer(0.3).connect("timeout", self, "_wake_fireworks")
+
+
+func _wake_fireworks():
+	if not local_off and fireworks != null:
+		fireworks.wake()
 
 
 # --- fireworks launchers ---

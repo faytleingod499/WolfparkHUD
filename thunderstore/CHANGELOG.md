@@ -1,3 +1,7 @@
+## 1.38.1
+- Fixed: turning the weather/theme off and on again with the cloud button during a fireworks show lost the rest of the show. It now picks up where the show is for everyone else, also when the show began while it was off.
+- Fixed: leaving the server and coming back during a show did not sync it again without restarting the game.
+
 ## 1.38.0
 - Show Manager: old launchers can be pulled onto the grid. Choose the loose launchers on the map or a saved layout next to "Pull onto grid": each goes to the free spot nearest to where it stands, on the ground, and can then be moved like any other. Launchers that are on the map already are not doubled.
 - Saved layouts remember the grid and the levels of launchers from the Show Manager (needs the newest server plugin, like the line above).
