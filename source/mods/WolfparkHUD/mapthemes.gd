@@ -23,7 +23,7 @@ const KIND_CANDYCANE = 4
 const KIND_LAUNCHER = 5
 const LAUNCHER_TOP = 0.95 # where the rockets leave the launcher, at 100 %
 const LAUNCHER_REACH = 2.6 # how near an admin must stand to open a launcher's menu
-const MAP_PROTOCOL = 5 # 2: knows fireworks, 3: takes the catch-up part of a show line, 4: the wpn: line (all themes), 5: exact grid launchers
+const MAP_PROTOCOL = 6 # 2: knows fireworks, 3: takes the catch-up part of a show line, 4: the wpn: line (all themes), 5: exact grid launchers, 6: exact spot on the ground
 const PARTICLE_NAMES = ["none", "leaves", "petals", "confetti", "fireflies", "hearts", "embers"]
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const GROUND_MASK = 1 # the map's own collision layer (players are on 8)
@@ -42,7 +42,7 @@ var snow = false # snowfall
 var particles = 0 # 0 none, 1 leaves, 2 petals, 3 confetti, 4 fireflies, 5 hearts, 6 embers (PARTICLE_NAMES)
 var sky_color = null # a Color to tint the sky and fog with, or null for the game's own
 var cover = false # the snow blanket on every surface that faces up
-var items = [] # [kind, Vector3, rotation degrees, size percent] and for launchers also [id, settings, exact place]
+var items = [] # [kind, Vector3, rotation degrees, size percent] and for launchers also [id, settings, exact place, its spot but on the ground]
 var dirty = false
 var local_off = false # this player turned the weather/theme off with the cloud button (saved by main.gd)
 
@@ -299,14 +299,15 @@ static func parse_items(text):
 		var kind = int(f[0])
 		if kind < KIND_TREE or kind > KIND_LAUNCHER:
 			continue
-		# a launcher on a show grid: hundredths of a meter and ",1" at the end, it stands exactly there
-		var exact = launcher and f.size() > 8 and f[8] == "1"
+		# a launcher on a show grid: hundredths of a meter and ",1" at the end, it stands exactly there (",2": on the ground there)
+		var exact = launcher and f.size() > 8 and (f[8] == "1" or f[8] == "2")
 		var pos = Vector3(int(f[1]), int(f[2]), int(f[3])) / (100.0 if exact else 10.0)
 		var item = [kind, pos, int(f[4]) % 360, int(clamp(int(f[5]), 25, 300))]
 		if launcher:
 			item.append(int(f[6]))
 			item.append(FireworksScript.parse_settings(f[7]))
 			item.append(exact)
+			item.append(exact and f[8] == "2")
 		list.append(item)
 		if list.size() >= MAX_ITEMS:
 			break
@@ -434,7 +435,9 @@ func _build(zone):
 		var node = MeshInstance.new()
 		node.mesh = _mesh(kind, _variant(pos))
 		root.add_child(node)
-		var ground = pos if kind == KIND_LAUNCHER and item[6] else _ground(space, pos)
+		var ground = pos if kind == KIND_LAUNCHER and item[6] and not item[7] else _ground(space, pos)
+		if kind == KIND_LAUNCHER:
+			item[1] = ground # where it really stands, for the show manager
 		node.global_transform = Transform(Basis(Vector3.UP, deg2rad(item[2])).scaled(Vector3.ONE * size), ground)
 		if kind == KIND_LAUNCHER:
 			launcher_tops[item[4]] = ground + Vector3(0, LAUNCHER_TOP * size, 0)

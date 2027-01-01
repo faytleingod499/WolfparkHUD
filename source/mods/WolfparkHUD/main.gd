@@ -332,10 +332,12 @@ func _build_ui():
 	tray_margin.add_child(tray_box)
 
 	var margin = MarginContainer.new()
-	margin.add_constant_override("margin_left", 10)
-	margin.add_constant_override("margin_right", 10)
-	margin.add_constant_override("margin_top", 6)
-	margin.add_constant_override("margin_bottom", 6)
+	# the last 2 pixels of the margin are inside the scroll box (pad, below): it cuts off whatever touches its edge, which
+	# took the bottom border off the buttons when the game is scaled to another window size
+	margin.add_constant_override("margin_left", 8)
+	margin.add_constant_override("margin_right", 8)
+	margin.add_constant_override("margin_top", 4)
+	margin.add_constant_override("margin_bottom", 4)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(margin)
 
@@ -356,8 +358,14 @@ func _build_ui():
 	column.add_constant_override("separation", 4)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel_scroll.add_child(column)
-	panel_column = column
+	var pad = MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		pad.add_constant_override("margin_" + side, 2)
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_scroll.add_child(pad)
+	pad.add_child(column)
+	panel_column = pad
 
 	# top: the drag grip, the title on the left, the coins and the times fed on the right
 	var row = HBoxContainer.new()
@@ -2978,7 +2986,7 @@ func _fit_panel():
 	var content = panel_column.get_combined_minimum_size().y
 	# the margins of the panel around the scroll box, the border, and a little air at the bottom of the screen
 	var room = get_viewport().get_visible_rect().size.y - panel.rect_position.y - 12 - 10
-	var height = floor(clamp(content, 0, max(120, room)))
+	var height = ceil(clamp(content, 0, max(120, room)))
 	if abs(panel_scroll.rect_min_size.y - height) >= 1:
 		panel_scroll.rect_min_size = Vector2(0, height)
 		panel.rect_size = Vector2() # shrink or grow to fit
@@ -3231,6 +3239,7 @@ func _drag(event):
 		var area = get_viewport().get_visible_rect().size
 		pos.x = clamp(pos.x, 0, max(0, area.x - target.rect_size.x))
 		pos.y = clamp(pos.y, 0, max(0, area.y - target.rect_size.y))
+		pos = pos.floor() # whole pixels, or thin borders blur
 		panel.rect_position = pos
 		compact_button.rect_position = pos
 	elif event is InputEventMouseButton and event.button_index == BUTTON_LEFT and not event.pressed:
@@ -3526,7 +3535,7 @@ func _load_config():
 	var data = parse_json(file.get_as_text())
 	file.close()
 	if typeof(data) == TYPE_DICTIONARY and data.has("x") and data.has("y"):
-		panel.rect_position = Vector2(float(data["x"]), float(data["y"]))
+		panel.rect_position = Vector2(float(data["x"]), float(data["y"])).floor()
 	if typeof(data) == TYPE_DICTIONARY and data.has("prev_title"):
 		prev_title = str(data["prev_title"])
 	if typeof(data) == TYPE_DICTIONARY and data.has("collapsed"):

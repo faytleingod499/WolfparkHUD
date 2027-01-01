@@ -1,3 +1,12 @@
+## 1.38.0
+- Show Manager: old launchers can be pulled onto the grid. Choose the loose launchers on the map or a saved layout next to "Pull onto grid": each goes to the free spot nearest to where it stands, on the ground, and can then be moved like any other. Launchers that are on the map already are not doubled.
+- Saved layouts remember the grid and the levels of launchers from the Show Manager (needs the newest server plugin, like the line above).
+- The Show Manager opens where you stand, with the grid at the height of your feet, instead of at the center of the layout. The first time it picks the layout nearest to you.
+- The grid and the view from above now reach the whole map with its ocean (they stopped 141 m from the center), and the view zooms out further.
+- Fixed with the Calico mod: from above, the high quality water was sand-colored instead of blue unless you zoomed in close.
+- Fixed: the high quality water was drawn over the grid, and over fireworks in front of it.
+- Fixed: the bottom border of the panel's buttons was cut off at some window sizes.
+
 ## 1.37.0
 - The panel is more compact: the small icon buttons (admin, commands, message color, fireworks shows, weather, leaderboard) moved into a little menu. Press the new < button under the :: grip to slide it out beside the panel, and again to put it away. It remembers whether it was open. The buttons do what they always did.
 - The Shows button is now a small firecracker.

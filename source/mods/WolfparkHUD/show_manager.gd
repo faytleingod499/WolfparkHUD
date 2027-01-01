@@ -2,8 +2,8 @@ extends Node
 # Fireworks Show Manager (admins only): layouts on a grid, drawn in the world. See MapThemes.Grid.cs on the server.
 # A layout has a center; its launchers sit on spots 0.94 m apart (a launcher's width), counted from the center.
 # Nine spots (3 x 3) make one grid square. Click a free spot to place, press on a launcher and release on another spot to move it.
-# The grid lights up around the mouse but always lies flat at one height: it starts at the layout's center (the feet of the
-# admin who made it) and only Q and E raise and lower it. While a layout is open you look straight down from above and move
+# The grid lights up around the mouse but always lies flat at one height: it starts at the feet of the admin who opens this,
+# and only Q and E raise and lower it. While a layout is open you look straight down from above and move
 # with WASD (Shift is faster, the mouse wheel zooms).
 
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
@@ -13,11 +13,11 @@ const SPOT = 0.94
 const SQUARES = 5 # grid squares drawn each way around the cursor
 const LEVEL = 0.25 # meters one press of Q or E moves the grid
 const MAX_LEVEL = 200
-const MAX_SPOT = 150 # the server's limit, spots either way from the center
+const MAX_SPOT = 1000 # the server's limit, spots either way from the center (940 m: the whole map with its ocean)
 const LAUNCHER_BOX = Vector3(0.94, 0.7, 0.94)
 const PENDING_TIME = 6.0 # a launcher you just placed shows as an outline until the server's list has it
 const CAM_MIN = 4.0
-const CAM_MAX = 90.0
+const CAM_MAX = 150.0
 const CAM_START = 16.0
 const CAM_CUT = 3.0 # from above, everything higher than this over the grid is cut away (treetops, roofs)
 const MODE_PLACE = 0
@@ -29,6 +29,8 @@ var panel = null
 var title = null
 var status = null
 var layout_drop = null
+var pull_drop = null # what to pull onto the grid: the loose launchers, or a saved layout
+var pull_names = []
 var name_edit = null
 var list = null
 var listed = [] # the launcher ids in the list, in its order
@@ -53,7 +55,10 @@ var grab_id = -1
 var is_open = false
 var spot = Vector2(0, 0) # the spot under the cursor
 var have_spot = false
-var level = 0 # the grid's height, in steps from the layout's center
+var level = 0 # the grid's height, in steps from base_y
+var base_y = 0.0 # level 0: the ground at your feet when you opened this, or the height of the launcher you grabbed
+var base_name = ""
+var at_feet = false # the view and the grid are to start where you stand (on opening, and for a new layout)
 var key_wait = 0.0 # until a held Q or E steps again
 var level_label = null
 var birds_check = null
@@ -115,7 +120,7 @@ func take_line(line):
 	if layout != "" and not layouts.has(layout):
 		layout = ""
 	if layout == "" and not layouts.empty():
-		layout = layouts.keys()[0]
+		layout = _nearest_layout()
 	_refresh_ui()
 
 
@@ -135,9 +140,11 @@ func open():
 	is_open = true
 	panel.visible = true
 	hud._send_hidden("!fwgrid list")
+	hud._send_hidden("!fwlayout list")
 	_set_status("")
 	_refresh_ui()
 	cam_layout = ""
+	at_feet = true
 	call_deferred("_place_panel")
 	_lock()
 
@@ -264,6 +271,16 @@ func _make_panel():
 	name_edit.connect("text_entered", self, "_on_name_entered")
 	row2.add_child(name_edit)
 	row2.add_child(_button("New layout at my feet", "new"))
+
+	var row3 = HBoxContainer.new()
+	column.add_child(row3)
+	pull_drop = OptionButton.new()
+	pull_drop.focus_mode = Control.FOCUS_NONE
+	pull_drop.clip_text = true
+	pull_drop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud._glass_button(pull_drop)
+	row3.add_child(pull_drop)
+	row3.add_child(_button("Pull onto grid", "pull"))
 
 	var modes = HBoxContainer.new()
 	column.add_child(modes)
@@ -401,6 +418,8 @@ func _on_button(action):
 			mode_buttons[i].pressed = i == mode
 	elif action == "new":
 		_new_layout()
+	elif action == "pull":
+		_pull()
 	elif action == "delete":
 		if layout != "" and _send("!fwgrid delete " + _wire_name(layout)):
 			_set_status("Deleting layout " + layout + "...")
@@ -413,6 +432,41 @@ func _on_button(action):
 		var item = _item(selected)
 		if item != null and hud.launcher_menu != null:
 			hud.launcher_menu.open(item)
+
+
+# old launchers onto the grid: each goes to the free spot nearest to where it stands
+func _pull():
+	if layout == "":
+		_set_status("Make a layout first, near the old launchers: they are pulled onto its grid.")
+		return
+	var from = pull_names[pull_drop.selected] if pull_drop.selected >= 0 and pull_drop.selected < pull_names.size() else ""
+	if from == "" and _loose_count() == 0:
+		_set_status("Every launcher on the map is in a layout already. Choose a saved layout to bring in its launchers.")
+		return
+	if _send("!fwgrid pull " + _wire_name(layout) + (" " + from if from != "" else "")):
+		_set_status("Pulling " + ("the loose launchers" if from == "" else "saved layout " + from) + " onto " + layout + "...")
+
+
+func _loose_count():
+	var n = 0
+	for id in _other_ids():
+		if _layout_of(id) == "":
+			n += 1
+	return n
+
+
+# the choices for Pull onto grid; the one that was chosen stays
+func _fill_pull():
+	var saved = hud.map_themes.fw_layouts
+	var was = pull_names[pull_drop.selected] if pull_drop.selected >= 0 and pull_drop.selected < pull_names.size() else ""
+	var names = saved.keys()
+	names.sort()
+	pull_names = [""] + names
+	pull_drop.clear()
+	pull_drop.add_item("Loose launchers (" + str(_loose_count()) + ")")
+	for n in names:
+		pull_drop.add_item("Saved: " + n + " (" + str(saved[n]) + ")")
+	pull_drop.select(int(max(0, pull_names.find(was))))
 
 
 func _on_name_entered(_text):
@@ -432,7 +486,7 @@ func _typing():
 
 # the launcher settings menu is open on top of this window, or a list is folded out
 func _covered():
-	return (hud.launcher_menu != null and hud.launcher_menu.open_id != -1) or layout_drop.get_popup().visible
+	return (hud.launcher_menu != null and hud.launcher_menu.open_id != -1) or layout_drop.get_popup().visible or pull_drop.get_popup().visible
 
 
 func _clean_name(text):
@@ -454,19 +508,37 @@ func _new_layout():
 	if name == "":
 		_set_status("Type a name for the layout first (letters and numbers).")
 		return
-	var players = get_tree().get_nodes_in_group("controlled_player")
-	if players.empty():
+	var p = _feet()
+	if p == null:
 		_set_status("I can't find where you stand.")
 		return
-	var p = players[0].global_transform.origin
-	# the center sits on the ground under your feet
-	var ground = _ground(p + Vector3(0, 0.5, 0), players)
-	var y = ground.y if ground != null else p.y
-	if _send("!fwgrid new %s %.2f %.2f %.2f" % [name, p.x, y, p.z]):
+	if _send("!fwgrid new %s %.2f %.2f %.2f" % [name, p.x, p.y, p.z]):
 		layout = name
+		at_feet = true
 		name_edit.text = ""
 		_release_typing()
 		_set_status("Layout " + name + " made around where you stand.")
+
+
+# the ground under your feet, null when there is no player
+func _feet():
+	var players = get_tree().get_nodes_in_group("controlled_player")
+	if players.empty():
+		return null
+	var p = players[0].global_transform.origin
+	var ground = _ground(p + Vector3(0, 0.5, 0), players)
+	return Vector3(p.x, ground.y if ground != null else p.y, p.z)
+
+
+# the layout whose center is nearest to you
+func _nearest_layout():
+	var p = _feet()
+	var best = layouts.keys()[0]
+	if p != null:
+		for n in layouts.keys():
+			if layouts[n]["center"].distance_to(p) < layouts[best]["center"].distance_to(p):
+				best = n
+	return best
 
 
 func _on_layout_picked(index):
@@ -553,6 +625,7 @@ func _refresh_ui():
 			at = layout_drop.get_item_count() - 1
 	if at != -1:
 		layout_drop.select(at)
+	_fill_pull()
 	list.clear()
 	listed = []
 	for id in _layout_ids():
@@ -561,9 +634,9 @@ func _refresh_ui():
 		if item != null:
 			var s = _spot_of(item)
 			text += "   spot " + str(int(s.x)) + ", " + str(int(s.y))
-			var lv = _level_of(item)
-			if lv != 0:
-				text += "   level " + _signed(lv)
+			var up = item[1].y - layouts[layout]["center"].y
+			if abs(up) >= 0.05:
+				text += "   " + ("%+.2f" % up) + " m"
 		list.add_item(text)
 		listed.append(id)
 	# the rest of the map's launchers can be looked at and edited here too (they fire in the same show)
@@ -583,10 +656,6 @@ func _refresh_ui():
 	timeline.set_items(by_id.values(), _layout_ids())
 	timeline_text()
 	signature = _make_signature()
-
-
-func _level_of(item):
-	return int(round((item[1].y - layouts[layout]["center"].y) / LEVEL)) if layouts.has(layout) else 0
 
 
 func _signed(n):
@@ -616,6 +685,7 @@ func _make_signature():
 			sig += "@" + str(_spot_of(item)) + str(item[1].y) + str(item[5])
 	for id in _other_ids():
 		sig += "|" + str(id) + str(_item(id)[5]) + _layout_of(id)
+	sig += str(hud.map_themes.fw_layouts)
 	return sig + "#" + str(selected)
 
 
@@ -650,7 +720,7 @@ func _process(delta):
 
 
 func _level_y():
-	return layouts[layout]["center"].y + level * LEVEL
+	return base_y + level * LEVEL
 
 
 # Q up, E down: one step a press, and more while held
@@ -667,7 +737,7 @@ func _move_level(delta, busy):
 		key_wait -= delta
 		if key_wait <= 0.0:
 			key_wait = -1.0 # held: the next steps come faster
-	level_label.text = "Grid level " + _signed(level) + "  (" + ("%+.2f" % (level * LEVEL)) + " m)" if level != 0 else "Grid level 0  (where you stood)"
+	level_label.text = "Grid level " + _signed(level) + "  (" + ("%+.2f" % (level * LEVEL)) + " m)" if level != 0 else "Grid level 0  (" + base_name + ")"
 
 
 # --- the camera above the grid ---
@@ -675,8 +745,7 @@ func _move_level(delta, busy):
 func _move_camera(delta, busy):
 	if cam_layout != layout:
 		cam_layout = layout
-		level = 0
-		cam_at = layouts[layout]["center"]
+		_start_view()
 	if not birds_check.pressed:
 		_stop_camera()
 		return
@@ -699,6 +768,19 @@ func _move_camera(delta, busy):
 	cam.global_transform = Transform(Basis(Vector3.UP, cam_yaw) * Basis(Vector3.RIGHT, -PI / 2.0), at.linear_interpolate(want, clamp(delta * 14.0, 0.0, 1.0)))
 	# looking straight down, the near plane is a level slice through the world
 	cam.near = max(0.1, cam.global_transform.origin.y - _level_y() - CAM_CUT)
+
+
+# opening this or making a layout starts where you stand, at the height of your feet; picking another layout goes to its center
+func _start_view():
+	var center = layouts[layout]["center"]
+	var feet = _feet() if at_feet else null
+	at_feet = false
+	level = 0
+	cam_at = feet if feet != null else center
+	base_y = cam_at.y
+	base_name = "your feet" if feet != null else "the layout's center"
+	if feet != null and max(abs(feet.x - center.x), abs(feet.z - center.z)) > MAX_SPOT * SPOT:
+		_set_status("You are standing outside the grid of " + layout + ". Use New layout at my feet to build here.")
 
 
 func _start_camera():
@@ -727,10 +809,15 @@ func _start_camera():
 # The game's water draws shore foam by comparing depths, which only works with its own camera: cut away from above, the whole
 # lake would turn to foam. Its shader has a switch for that part (the underwater view).
 func _calm_water(node):
-	if node is MeshInstance and node.mesh != null:
+	if node is GeometryInstance:
 		var mats = [node.material_override]
-		for k in range(node.get_surface_material_count()):
-			mats.append(node.get_active_material(k))
+		if node is MeshInstance and node.mesh != null:
+			for k in range(node.get_surface_material_count()):
+				mats.append(node.get_active_material(k))
+		elif node is MultiMeshInstance and node.multimesh != null and node.multimesh.mesh != null:
+			# the Calico mod turns all the water tiles into one of these
+			for k in range(node.multimesh.mesh.get_surface_count()):
+				mats.append(node.multimesh.mesh.surface_get_material(k))
 		for mat in mats:
 			if mat is ShaderMaterial and mat.shader != null and mat.shader.has_param("underwater_vision") \
 					and mat.get_shader_param("underwater_vision") != true:
@@ -905,6 +992,7 @@ func _lines_node(zone):
 	mat.vertex_color_use_as_albedo = true
 	mat.flags_no_depth_test = true
 	mat.flags_do_not_receive_shadows = true
+	mat.render_priority = 10 # after the water, which would be drawn over them
 	node.material_override = mat
 	node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
 	zone.add_child(node)
@@ -970,6 +1058,7 @@ func _show_ghost(world, free):
 		mat.flags_unshaded = true
 		mat.flags_transparent = true
 		mat.flags_no_depth_test = true
+		mat.render_priority = 11
 		ghost.material_override = mat
 		ghost.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
 		zone.add_child(ghost)
@@ -1038,7 +1127,9 @@ func _press():
 		selected = hover_id
 		if mode == MODE_GRAB:
 			grab_id = hover_id
-			level = _level_of(_item(grab_id)) # it keeps its height unless you press Q or E
+			base_y = _item(grab_id)[1].y # it keeps its height unless you press Q or E
+			level = 0
+			base_name = "the height of launcher " + str(grab_id)
 		_refresh_ui()
 
 
@@ -1049,7 +1140,7 @@ func _drop():
 		_set_status("Launcher " + str(id) + " stays where it was.")
 	elif not _free(spot):
 		_set_status("That spot already has a launcher.")
-	elif _spot_of(item) != spot or _level_of(item) != level:
+	elif _spot_of(item) != spot or abs(item[1].y - _level_y()) > 0.02:
 		if _send("!fwgrid move %d %d %d %.2f" % [id, int(spot.x), int(spot.y), _level_y()]):
 			if _spot_of(item) != spot:
 				_wait_for(spot)

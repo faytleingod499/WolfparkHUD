@@ -69,6 +69,10 @@ const FX_NAMES = [[FX_CRACKLE, "Crackle"], [FX_TRAIL, "Glitter trail"], [FX_STRO
 const EFFECT_BITS = 0xFFFF
 const WHITE_END = 60 # color slider values below this are white
 
+# The high quality water is see-through to the engine and gets sorted with the sparks by distance. With the Calico mod all of it
+# is one huge object, so it was often drawn after (over) fireworks in front of it. This draws them after the water; what is
+# really behind something solid stays hidden.
+const OVER_WATER = 2
 const CLIMB_SPEED = 24.0 # meters a second, on average
 const MAX_BURSTS = 40
 const MAX_ROCKETS = 100
@@ -402,6 +406,7 @@ func _launch(pos, s, seed_r, r):
 	node.mesh = _rocket_mesh(trail)
 	node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
 	var mat = ShaderMaterial.new()
+	mat.render_priority = OVER_WATER
 	mat.shader = _shader("rocket")
 	mat.set_shader_param("t", 0.0)
 	mat.set_shader_param("climb", climb)
@@ -454,6 +459,7 @@ func _burst(apex, s, seed_r):
 	node.mesh = _burst_mesh(shape, s[F_SPARKS], (fx & FX_GLITTER) != 0)
 	node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
 	var mat = ShaderMaterial.new()
+	mat.render_priority = OVER_WATER
 	mat.shader = _shader("burst")
 	mat.set_shader_param("t", 0.0)
 	mat.set_shader_param("life", life)
