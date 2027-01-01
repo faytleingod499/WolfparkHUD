@@ -1,3 +1,9 @@
+## 1.40.0
+- Show Manager: three new buttons for the whole open layout (they need the newest server plugin). "Put away" takes its launchers off the map while the layout keeps them, "Bring back" puts them where they were, and "Remove all" removes them for good, after asking once more.
+- Launchers that are put away don't fire and don't count toward the 100 on the map. The Layout list shows how many launchers each layout has out and put away.
+- Fixed: after making a new layout, the window could jump back to another layout, so the next launchers went into that one. This happened with names over 24 characters, names that were taken already, or when the server answered late.
+- The window says which layout a launcher was placed in, and tells you when a layout name is taken.
+
 ## 1.39.0
 - Show Manager: every launcher shows how big its burst gets, drawn on the ground at real size: a circle for round bursts, and letters, faces, hearts and stars as the shape itself, so a word can be read while you put it together (as seen from the bottom of the screen). The launcher on your mouse has it too, when placing and when moving. A dashed line shows how far a burst can end up because of its Spread. The "Burst sizes" box turns it off.
 - The selected launcher's information says how wide its burst is and how far Spread can move it.
