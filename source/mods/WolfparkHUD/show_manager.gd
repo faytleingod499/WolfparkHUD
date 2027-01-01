@@ -2,11 +2,23 @@ extends Node
 # Fireworks Show Manager (admins only): layouts on a grid, drawn in the world. See MapThemes.Grid.cs on the server.
 # A layout has a center; its launchers sit on spots 0.94 m apart (a launcher's width), counted from the center.
 # Nine spots (3 x 3) make one grid square. Click a free spot to place, press on a launcher and release on another spot to move it.
+# The grid lights up around the mouse but always lies flat at one height: it starts at the layout's center (the feet of the
+# admin who made it) and only Q and E raise and lower it. While a layout is open you look straight down from above and move
+# with WASD (Shift is faster, the mouse wheel zooms).
 
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const LOCK_ID = "WOLFPARK_SHOW"
 const SPOT = 0.94
 const SQUARES = 5 # grid squares drawn each way around the cursor
+const LEVEL = 0.25 # meters one press of Q or E moves the grid
+const MAX_LEVEL = 200
+const MAX_SPOT = 150 # the server's limit, spots either way from the center
+const LAUNCHER_BOX = Vector3(0.94, 0.7, 0.94)
+const PENDING_TIME = 6.0 # a launcher you just placed shows as an outline until the server's list has it
+const CAM_MIN = 4.0
+const CAM_MAX = 90.0
+const CAM_START = 16.0
+const CAM_CUT = 3.0 # from above, everything higher than this over the grid is cut away (treetops, roofs)
 const MODE_PLACE = 0
 const MODE_GRAB = 1
 const MODE_SELECT = 2
@@ -33,7 +45,21 @@ var grab_id = -1
 var is_open = false
 var spot = Vector2(0, 0) # the spot under the cursor
 var have_spot = false
-var cursor_y = 0.0
+var level = 0 # the grid's height, in steps from the layout's center
+var key_wait = 0.0 # until a held Q or E steps again
+var level_label = null
+var birds_check = null
+var cam = null # the camera above the grid, while it is used
+var cam_at = Vector3() # the point it looks down on
+var cam_height = CAM_START
+var cam_yaw = 0.0
+var cam_layout = "" # the layout it was last moved to
+var calm_water = [] # water materials whose shore foam is off while the camera is up there
+var marks = null # outlines of the layout's launchers
+var marks_for = ""
+var waiting_y = {} # spot -> its height
+var hover_id = -1 # the launcher under the mouse
+var waiting = {} # spot -> seconds left: placed or moved, not in the server's list yet
 var grid_mesh = null
 var ghost = null
 var drawn_for = Vector3(-1000, 0, 0)
@@ -103,6 +129,7 @@ func open():
 	hud._send_hidden("!fwgrid list")
 	_set_status("")
 	_refresh_ui()
+	cam_layout = ""
 	call_deferred("_place_panel")
 	_lock()
 
@@ -119,8 +146,17 @@ func close():
 	have_spot = false
 	if panel != null:
 		panel.visible = false
+	waiting.clear()
+	_release_typing()
 	_clear_world()
-	_unlock()
+	_stop_camera()
+	# a moment later, or the game would take the same press of Escape and open its own menu
+	get_tree().create_timer(0.12).connect("timeout", self, "_unlock_late")
+
+
+func _unlock_late():
+	if not is_open:
+		_unlock()
 
 
 func _lock():
@@ -205,8 +241,9 @@ func _make_panel():
 	name_edit.placeholder_text = "New layout name"
 	name_edit.max_length = 30
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.connect("text_entered", self, "_on_name_entered")
 	row2.add_child(name_edit)
-	row2.add_child(_button("New layout here", "new"))
+	row2.add_child(_button("New layout at my feet", "new"))
 
 	var modes = HBoxContainer.new()
 	column.add_child(modes)
@@ -217,6 +254,17 @@ func _make_panel():
 		b.pressed = i == mode
 		modes.add_child(b)
 		mode_buttons.append(b)
+	birds_check = CheckBox.new()
+	birds_check.text = "Look from above"
+	birds_check.pressed = true
+	birds_check.focus_mode = Control.FOCUS_NONE
+	column.add_child(birds_check)
+	level_label = Label.new()
+	column.add_child(level_label)
+	var keys = Label.new()
+	keys.text = "WASD move, Shift faster, wheel zooms\nQ up a level, E down a level"
+	keys.add_color_override("font_color", Color(0.7, 0.9, 1.0))
+	column.add_child(keys)
 	copy_check = CheckBox.new()
 	copy_check.text = "New launchers copy the selected one's settings"
 	copy_check.focus_mode = Control.FOCUS_NONE
@@ -225,6 +273,9 @@ func _make_panel():
 	list = ItemList.new()
 	list.rect_min_size = Vector2(300, 150)
 	list.allow_reselect = true
+	list.focus_mode = Control.FOCUS_NONE
+	list.add_color_override("font_color", Color(0.9, 0.95, 1.0))
+	list.add_color_override("font_color_selected", Color(1.0, 0.85, 0.35))
 	list.connect("item_selected", self, "_on_list_picked")
 	column.add_child(list)
 
@@ -266,6 +317,26 @@ func _on_button(action):
 			hud.launcher_menu.open(item)
 
 
+func _on_name_entered(_text):
+	_new_layout()
+
+
+# after typing, the keys belong to the camera again
+func _release_typing():
+	if name_edit != null and name_edit.has_focus():
+		name_edit.release_focus()
+
+
+func _typing():
+	var focus = panel.get_focus_owner()
+	return (focus is LineEdit or focus is TextEdit) or hud._typing_field() != null
+
+
+# the launcher settings menu is open on top of this window, or a list is folded out
+func _covered():
+	return (hud.launcher_menu != null and hud.launcher_menu.open_id != -1) or layout_drop.get_popup().visible
+
+
 func _clean_name(text):
 	var out = ""
 	for c in text.strip_edges():
@@ -291,11 +362,12 @@ func _new_layout():
 		return
 	var p = players[0].global_transform.origin
 	# the center sits on the ground under your feet
-	var ground = _ground(p + Vector3(0, 1.5, 0))
+	var ground = _ground(p + Vector3(0, 0.5, 0), players)
 	var y = ground.y if ground != null else p.y
 	if _send("!fwgrid new %s %.2f %.2f %.2f" % [name, p.x, y, p.z]):
 		layout = name
 		name_edit.text = ""
+		_release_typing()
 		_set_status("Layout " + name + " made around where you stand.")
 
 
@@ -303,6 +375,8 @@ func _on_layout_picked(index):
 	if index >= 0 and index < layout_drop.get_item_count():
 		layout = layout_drop.get_item_text(index)
 		selected = -1
+		grab_id = -1
+		waiting.clear()
 		_refresh_ui()
 
 
@@ -310,6 +384,9 @@ func _on_list_picked(index):
 	var ids = _layout_ids()
 	if index >= 0 and index < ids.size():
 		selected = ids[index]
+		var item = _item(selected)
+		if item != null and cam != null:
+			cam_at = item[1]
 		_refresh_ui()
 
 
@@ -365,7 +442,9 @@ func _refresh_ui():
 		if item != null:
 			var s = _spot_of(item)
 			text += "   spot " + str(int(s.x)) + ", " + str(int(s.y))
-			text += "   (square " + str(_square(s.x)) + ", " + str(_square(s.y)) + ")"
+			var lv = _level_of(item)
+			if lv != 0:
+				text += "   level " + _signed(lv)
 		list.add_item(text)
 		if id == selected:
 			list.select(list.get_item_count() - 1)
@@ -375,6 +454,14 @@ func _refresh_ui():
 	else:
 		info_label.text = _describe(item2)
 	signature = _make_signature()
+
+
+func _level_of(item):
+	return int(round((item[1].y - layouts[layout]["center"].y) / LEVEL)) if layouts.has(layout) else 0
+
+
+func _signed(n):
+	return ("+" if n > 0 else "") + str(n)
 
 
 func _square(g):
@@ -397,7 +484,7 @@ func _make_signature():
 		var item = _item(id)
 		sig += "|" + str(id)
 		if item != null:
-			sig += "@" + str(_spot_of(item)) + str(item[5])
+			sig += "@" + str(_spot_of(item)) + str(item[1].y) + str(item[5])
 	return sig + "#" + str(selected)
 
 
@@ -414,10 +501,131 @@ func _process(delta):
 		poll = 0.0
 		if _make_signature() != signature:
 			_refresh_ui()
+	for s in waiting.keys():
+		waiting[s] -= delta
+		if waiting[s] <= 0.0 or _id_at(s) != -1:
+			waiting.erase(s)
+	if not layouts.has(layout):
+		_clear_world()
+		_stop_camera()
+		return
+	var busy = _typing() or _covered()
+	_move_level(delta, busy)
+	_move_camera(delta, busy)
 	_update_cursor()
+	_update_marks()
+
+
+func _level_y():
+	return layouts[layout]["center"].y + level * LEVEL
+
+
+# Q up, E down: one step a press, and more while held
+func _move_level(delta, busy):
+	var dir = 0
+	if not busy:
+		dir = int(Input.is_key_pressed(KEY_Q)) - int(Input.is_key_pressed(KEY_E))
+	if dir == 0:
+		key_wait = 0.0
+	elif key_wait <= 0.0:
+		key_wait = 0.35 if key_wait == 0.0 else 0.08
+		level = int(clamp(level + dir, -MAX_LEVEL, MAX_LEVEL))
+	else:
+		key_wait -= delta
+		if key_wait <= 0.0:
+			key_wait = -1.0 # held: the next steps come faster
+	level_label.text = "Grid level " + _signed(level) + "  (" + ("%+.2f" % (level * LEVEL)) + " m)" if level != 0 else "Grid level 0  (where you stood)"
+
+
+# --- the camera above the grid ---
+
+func _move_camera(delta, busy):
+	if cam_layout != layout:
+		cam_layout = layout
+		level = 0
+		cam_at = layouts[layout]["center"]
+	if not birds_check.pressed:
+		_stop_camera()
+		return
+	if cam == null or not is_instance_valid(cam):
+		_start_camera()
+		if cam == null:
+			return
+	if not busy:
+		var dir = Vector3(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), 0, int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W)))
+		var speed = cam_height * (2.2 if Input.is_key_pressed(KEY_SHIFT) else 0.8)
+		cam_at += dir.normalized().rotated(Vector3.UP, cam_yaw) * speed * delta
+	# no farther than the grid goes
+	var c = layouts[layout]["center"]
+	var reach = MAX_SPOT * SPOT
+	cam_at.x = clamp(cam_at.x, c.x - reach, c.x + reach)
+	cam_at.z = clamp(cam_at.z, c.z - reach, c.z + reach)
+	cam_at.y = _level_y()
+	var want = cam_at + Vector3(0, cam_height, 0)
+	var at = cam.global_transform.origin
+	cam.global_transform = Transform(Basis(Vector3.UP, cam_yaw) * Basis(Vector3.RIGHT, -PI / 2.0), at.linear_interpolate(want, clamp(delta * 14.0, 0.0, 1.0)))
+	# looking straight down, the near plane is a level slice through the world
+	cam.near = max(0.1, cam.global_transform.origin.y - _level_y() - CAM_CUT)
+
+
+func _start_camera():
+	var zone = _zone()
+	var old = _camera()
+	if zone == null or old == null:
+		return
+	cam = Camera.new()
+	cam.fov = 50.0
+	cam.near = 0.1
+	cam.far = 1000.0
+	# up on the screen is the way you were looking, turned to line up with the grid
+	cam_yaw = round(old.global_transform.basis.get_euler().y / (PI / 2.0)) * PI / 2.0
+	cam_height = CAM_START
+	zone.add_child(cam)
+	cam.global_transform.origin = cam_at + Vector3(0, cam_height, 0)
+	# with a short view distance (or fog) the ground would vanish from up here
+	var env = cam.get_world().environment
+	if env != null and env.fog_enabled:
+		cam.environment = env.duplicate()
+		cam.environment.fog_enabled = false
+	cam.current = true
+	_calm_water(zone)
+
+
+# The game's water draws shore foam by comparing depths, which only works with its own camera: cut away from above, the whole
+# lake would turn to foam. Its shader has a switch for that part (the underwater view).
+func _calm_water(node):
+	if node is MeshInstance and node.mesh != null:
+		var mats = [node.material_override]
+		for k in range(node.get_surface_material_count()):
+			mats.append(node.get_active_material(k))
+		for mat in mats:
+			if mat is ShaderMaterial and mat.shader != null and mat.shader.has_param("underwater_vision") \
+					and mat.get_shader_param("underwater_vision") != true:
+				mat.set_shader_param("underwater_vision", true)
+				calm_water.append(mat)
+	for child in node.get_children():
+		_calm_water(child)
+
+
+func _stop_camera():
+	for mat in calm_water:
+		mat.set_shader_param("underwater_vision", false)
+	calm_water.clear()
+	if cam == null:
+		return
+	if is_instance_valid(cam):
+		cam.current = false
+		cam.queue_free()
+	cam = null
+	for p in get_tree().get_nodes_in_group("controlled_player"):
+		var own = p.get("camera")
+		if own is Camera and is_instance_valid(own):
+			own.current = true
 
 
 func _camera():
+	if cam != null and is_instance_valid(cam):
+		return cam
 	if hud.map_themes != null and hud.map_themes.snow_node != null and is_instance_valid(hud.map_themes.snow_node):
 		return hud.map_themes.snow_node.get_viewport().get_camera()
 	var players = get_tree().get_nodes_in_group("controlled_player")
@@ -426,64 +634,148 @@ func _camera():
 	return null
 
 
-func _ground(from):
+func _ground(from, ignore = []):
 	var players = get_tree().get_nodes_in_group("controlled_player")
 	if players.empty():
 		return null
 	var space = players[0].get_world().direct_space_state
-	var hit = space.intersect_ray(from, from + Vector3(0, -40, 0), [], 1)
+	var hit = space.intersect_ray(from, from + Vector3(0, -40, 0), ignore, 1)
 	if hit.empty():
 		return null
 	return hit["position"]
 
 
+# over this window or the HUD itself
 func _mouse_over_panel():
-	return panel != null and panel.get_global_rect().has_point(panel.get_viewport().get_mouse_position())
+	for p in [panel, hud.panel, hud.compact_button]:
+		if p != null and is_instance_valid(p) and p.is_visible_in_tree() and p.get_global_rect().has_point(p.get_viewport().get_mouse_position()):
+			return true
+	return false
 
 
-func _cursor_hit():
-	var cam = _camera()
-	if cam == null or _mouse_over_panel():
+# where the mouse points, as a line through the world: [from, to]
+func _mouse_line():
+	var c = _camera()
+	if c == null or _mouse_over_panel() or _covered():
 		return null
-	var vp = cam.get_viewport()
+	var vp = c.get_viewport()
 	var mp = hud.get_viewport().get_mouse_position()
 	var main_size = hud.get_viewport().get_visible_rect().size
 	if main_size.x > 0 and main_size.y > 0:
 		mp = mp * vp.size / main_size
-	var from = cam.project_ray_origin(mp)
-	var to = from + cam.project_ray_normal(mp) * 120.0
-	var space = cam.get_world().direct_space_state
-	var hit = space.intersect_ray(from, to, [], 1)
-	if hit.empty():
-		return null
-	return hit["position"]
+	var from = c.project_ray_origin(mp)
+	return [from, from + c.project_ray_normal(mp) * 300.0]
+
+
+# the launcher the mouse points at, whatever its level
+func _id_under(line):
+	var best = -1
+	var best_d = INF
+	for id in _layout_ids():
+		var item = _item(id)
+		if item == null:
+			continue
+		var box = AABB(item[1] - Vector3(LAUNCHER_BOX.x / 2.0, 0, LAUNCHER_BOX.z / 2.0), LAUNCHER_BOX)
+		if box.intersects_segment(line[0], line[1]):
+			var d = item[1].distance_to(line[0])
+			if d < best_d:
+				best = id
+				best_d = d
+	return best
 
 
 func _update_cursor():
-	if not layouts.has(layout):
-		_clear_world()
-		return
-	var hit = _cursor_hit()
-	if hit == null:
-		have_spot = false
-		if ghost != null:
+	var line = _mouse_line()
+	# the mouse only says where on the grid, never how high: the grid is a flat plane at its level
+	var hit = null
+	if line != null:
+		hit = Plane(Vector3.UP, _level_y()).intersects_segment(line[0], line[1])
+	var c = layouts[layout]["center"]
+	have_spot = false
+	hover_id = -1
+	if hit != null:
+		spot = Vector2(round((hit.x - c.x) / SPOT), round((hit.z - c.z) / SPOT))
+		have_spot = abs(spot.x) <= MAX_SPOT and abs(spot.y) <= MAX_SPOT
+		hover_id = _id_under(line)
+		if hover_id == -1:
+			hover_id = _id_at(spot)
+	if not have_spot:
+		if ghost != null and is_instance_valid(ghost):
 			ghost.visible = false
 		return
-	var c = layouts[layout]["center"]
-	spot = Vector2(round((hit.x - c.x) / SPOT), round((hit.z - c.z) / SPOT))
-	have_spot = true
-	cursor_y = hit.y
-	var anchor = Vector3(_square(spot.x), _square(spot.y), round(cursor_y * 2.0))
-	if anchor != drawn_for or built_layout != layout:
+	var anchor = Vector3(_square(spot.x), _square(spot.y), level)
+	if anchor != drawn_for or built_layout != layout or grid_mesh == null or not is_instance_valid(grid_mesh):
 		drawn_for = anchor
 		built_layout = layout
-		_build_grid(c, cursor_y)
-	var free = _id_at(spot) == -1
-	var world = Vector3(c.x + spot.x * SPOT, cursor_y, c.z + spot.y * SPOT)
+		_build_grid(c, _level_y())
 	if grab_id != -1 or mode == MODE_PLACE:
-		_show_ghost(world, free)
-	elif ghost != null:
+		_show_ghost(Vector3(c.x + spot.x * SPOT, _level_y(), c.z + spot.y * SPOT), _free(spot))
+	elif ghost != null and is_instance_valid(ghost):
 		ghost.visible = false
+
+
+func _free(s):
+	var id = _id_at(s)
+	return (id == -1 or id == grab_id) and not waiting.has(s)
+
+
+# outlines: the layout's launchers (seen through trees, roofs and the ground), the selected one in gold, new ones in green
+func _update_marks():
+	var c = layouts[layout]["center"]
+	var boxes = []
+	for id in _layout_ids():
+		var item = _item(id)
+		if item != null and id != selected:
+			boxes.append([item[1], Color(0.4, 0.95, 1.0, 0.55)])
+	for s in waiting.keys():
+		boxes.append([Vector3(c.x + s.x * SPOT, waiting_y.get(s, _level_y()), c.z + s.y * SPOT), Color(0.3, 1.0, 0.5, 0.9)])
+	var chosen = _item(selected)
+	if chosen != null:
+		boxes.append([chosen[1], Color(1.0, 0.8, 0.2, 1.0)])
+	var key = str(boxes)
+	if marks != null and is_instance_valid(marks) and key == marks_for:
+		return
+	var zone = _zone()
+	if zone == null:
+		return
+	if marks == null or not is_instance_valid(marks):
+		marks = _lines_node(zone)
+	marks_for = key
+	marks.clear()
+	if boxes.empty():
+		return
+	marks.begin(Mesh.PRIMITIVE_LINES)
+	for b in boxes:
+		marks.set_color(b[1])
+		_box_lines(marks, b[0])
+	marks.end()
+
+
+func _box_lines(ig, at):
+	var h = SPOT * 0.5
+	var corners = [Vector3(-h, 0, -h), Vector3(h, 0, -h), Vector3(h, 0, h), Vector3(-h, 0, h)]
+	var up = Vector3(0, 0.45, 0)
+	for k in range(4):
+		var a = at + corners[k]
+		var b = at + corners[(k + 1) % 4]
+		for pair in [[a, b], [a + up, b + up], [a, a + up]]:
+			ig.add_vertex(pair[0])
+			ig.add_vertex(pair[1])
+
+
+# lines that are never hidden behind anything
+func _lines_node(zone):
+	var node = ImmediateGeometry.new()
+	var mat = SpatialMaterial.new()
+	mat.flags_unshaded = true
+	mat.flags_transparent = true
+	mat.vertex_color_use_as_albedo = true
+	mat.flags_no_depth_test = true
+	mat.flags_do_not_receive_shadows = true
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
+	zone.add_child(node)
+	return node
 
 
 func _zone():
@@ -495,15 +787,7 @@ func _build_grid(c, y):
 	if zone == null:
 		return
 	if grid_mesh == null or not is_instance_valid(grid_mesh):
-		grid_mesh = ImmediateGeometry.new()
-		var mat = SpatialMaterial.new()
-		mat.flags_unshaded = true
-		mat.flags_transparent = true
-		mat.vertex_color_use_as_albedo = true
-		mat.flags_no_depth_test = false
-		grid_mesh.material_override = mat
-		grid_mesh.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
-		zone.add_child(grid_mesh)
+		grid_mesh = _lines_node(zone)
 	var sq = SQUARES
 	var x0 = _square(spot.x) - sq
 	var z0 = _square(spot.y) - sq
@@ -514,7 +798,7 @@ func _build_grid(c, y):
 	var bx = c.x + (3 * x1 + 1.5) * SPOT
 	var az = c.z + (3 * z0 - 1.5) * SPOT
 	var bz = c.z + (3 * z1 + 1.5) * SPOT
-	var gy = y + 0.04
+	var gy = y + 0.02
 	grid_mesh.clear()
 	grid_mesh.begin(Mesh.PRIMITIVE_LINES)
 	for gx in range(3 * x0 - 1, 3 * x1 + 3):
@@ -552,21 +836,23 @@ func _show_ghost(world, free):
 		var mat = SpatialMaterial.new()
 		mat.flags_unshaded = true
 		mat.flags_transparent = true
+		mat.flags_no_depth_test = true
 		ghost.material_override = mat
 		ghost.cast_shadow = GeometryInstance.SHADOW_CASTING_SETTING_OFF
 		zone.add_child(ghost)
 	ghost.visible = true
 	ghost.global_transform = Transform(Basis(), world + Vector3(0, 0.25, 0))
-	var occupied_by_other = (not free) and _id_at(spot) != grab_id
-	ghost.material_override.albedo_color = Color(1, 0.3, 0.3, 0.5) if occupied_by_other else Color(0.3, 1, 0.5, 0.5)
+	ghost.material_override.albedo_color = Color(0.3, 1, 0.5, 0.5) if free else Color(1, 0.3, 0.3, 0.5)
 
 
 func _clear_world():
-	for n in [grid_mesh, ghost]:
+	for n in [grid_mesh, ghost, marks]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 	grid_mesh = null
 	ghost = null
+	marks = null
+	marks_for = ""
 	drawn_for = Vector3(-1000, 0, 0)
 	built_layout = ""
 
@@ -574,42 +860,70 @@ func _clear_world():
 func _input(event):
 	if not is_open:
 		return
+	if hud.launcher_menu != null and hud.launcher_menu.open_id != -1:
+		return # the settings menu is on top and takes the keys and clicks
 	if event is InputEventKey and event.pressed and not event.echo and event.scancode == KEY_ESCAPE:
-		if not (panel.get_focus_owner() is LineEdit):
+		if panel.get_focus_owner() is LineEdit:
+			_release_typing() # the first Escape leaves the name box
+		else:
 			close()
-			get_tree().set_input_as_handled()
+		get_tree().set_input_as_handled()
 		return
-	if not (event is InputEventMouseButton) or event.button_index != BUTTON_LEFT:
+	if not (event is InputEventMouseButton) or _covered():
 		return
-	if _mouse_over_panel() or not have_spot or not layouts.has(layout):
+	if event.pressed and not _mouse_over_panel():
+		_release_typing()
+		if cam != null and event.button_index in [BUTTON_WHEEL_UP, BUTTON_WHEEL_DOWN]:
+			cam_height = clamp(cam_height * (0.88 if event.button_index == BUTTON_WHEEL_UP else 1.14), CAM_MIN, CAM_MAX)
+			return
+	if event.button_index != BUTTON_LEFT:
 		return
-	var id_here = _id_at(spot)
+	if not layouts.has(layout):
+		grab_id = -1
+		return
 	if event.pressed:
-		if mode == MODE_GRAB and id_here != -1:
-			grab_id = id_here
-			selected = id_here
+		if not _mouse_over_panel() and have_spot:
+			_press()
+	elif grab_id != -1:
+		_drop()
+
+
+func _press():
+	if mode == MODE_PLACE:
+		var id = _id_at(spot)
+		if id != -1:
+			selected = id
 			_refresh_ui()
-		elif mode == MODE_SELECT:
-			if id_here != -1:
-				selected = id_here
-				_refresh_ui()
-		elif mode == MODE_PLACE:
-			if id_here != -1:
-				selected = id_here
-				_refresh_ui()
-				_set_status("That spot already has launcher " + str(id_here) + " (selected). Use Grab and move to move it.")
-			else:
-				var cmd = "!fwgrid add %s %d %d 0" % [_wire_name(layout), int(spot.x), int(spot.y)]
-				if copy_check.pressed and selected != -1:
-					cmd += " " + str(selected)
-				if _send(cmd):
-					_set_status("Placed at spot " + str(int(spot.x)) + ", " + str(int(spot.y)) + ".")
-	else:
-		if grab_id != -1:
-			var other = _id_at(spot)
-			if other == -1:
-				if _send("!fwgrid move %d %d %d" % [grab_id, int(spot.x), int(spot.y)]):
-					_set_status("Moved launcher " + str(grab_id) + ".")
-			elif other != grab_id:
-				_set_status("That spot already has a launcher.")
-			grab_id = -1
+			_set_status("That spot already has launcher " + str(id) + " (selected). Use Grab and move to move it.")
+		elif _free(spot):
+			# rotation 0, the launcher to copy (0: none), the height
+			var copy = selected if copy_check.pressed and selected != -1 else 0
+			if _send("!fwgrid add %s %d %d 0 %d %.2f" % [_wire_name(layout), int(spot.x), int(spot.y), copy, _level_y()]):
+				_wait_for(spot)
+				_set_status("Placed at spot " + str(int(spot.x)) + ", " + str(int(spot.y)) + ".")
+	elif hover_id != -1:
+		selected = hover_id
+		if mode == MODE_GRAB:
+			grab_id = hover_id
+			level = _level_of(_item(grab_id)) # it keeps its height unless you press Q or E
+		_refresh_ui()
+
+
+func _drop():
+	var id = grab_id
+	var item = _item(id)
+	if _mouse_over_panel() or not have_spot or item == null:
+		_set_status("Launcher " + str(id) + " stays where it was.")
+	elif not _free(spot):
+		_set_status("That spot already has a launcher.")
+	elif _spot_of(item) != spot or _level_of(item) != level:
+		if _send("!fwgrid move %d %d %d %.2f" % [id, int(spot.x), int(spot.y), _level_y()]):
+			if _spot_of(item) != spot:
+				_wait_for(spot)
+			_set_status("Moved launcher " + str(id) + ".")
+	grab_id = -1
+
+
+func _wait_for(s):
+	waiting[s] = PENDING_TIME
+	waiting_y[s] = _level_y()

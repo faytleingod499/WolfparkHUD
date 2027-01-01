@@ -109,7 +109,7 @@ func _check():
 		if not _allowed() or hud.map_themes.launcher(open_id) == null:
 			close()
 		return
-	var show = near != null and not _chatting()
+	var show = near != null and not _chatting() and not _managing()
 	if show:
 		_make_prompt()
 		prompt.text = "L: Firework launcher " + str(near[4])
@@ -135,6 +135,11 @@ func _near():
 func _chatting():
 	var game_hud = hud._get_hud()
 	return (game_hud != null and game_hud.get("using_chat") == true) or hud._typing_field() != null
+
+
+# the show manager is open (it has its own button for this menu)
+func _managing():
+	return hud.show_manager != null and hud.show_manager.is_open
 
 
 func _typing_in_menu():
@@ -164,7 +169,7 @@ func _input(event):
 			close()
 			get_tree().set_input_as_handled()
 		return
-	if event.scancode != KEY_L or _chatting():
+	if event.scancode != KEY_L or _chatting() or _managing():
 		return
 	var near = _near()
 	if near == null:

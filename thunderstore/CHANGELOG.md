@@ -1,3 +1,11 @@
+## 1.35.0
+- Show Manager: you now look straight down from above while a layout is open. WASD moves the view (Shift is faster) and the mouse wheel zooms. Treetops and roofs are cut away so you can see where you place things. Untick "Look from above" for the normal view.
+- The grid starts at the level of your feet and stays flat. It still lights up around your mouse, but the mouse no longer changes its height: Q raises it a level and E lowers it (25 cm a level, hold for more).
+- Launchers on a grid stand exactly on their spot and at the level you chose (they were moved onto the ground and rounded to 10 cm before), so neighbors really touch. Grabbing a launcher keeps its level unless you press Q or E.
+- Launchers of the layout are outlined, the selected one in gold, and a new one shows right away. Clicking a launcher in the list moves the view to it.
+- Fixed: clicking on the HUD or the launcher settings no longer places a launcher behind them, and letting go over the window no longer leaves a launcher stuck to the mouse.
+- Needs the newest server plugin for the levels and exact spots.
+
 ## 1.34.0
 - New: Fireworks Show Manager (admins only). A "Shows" button on the HUD opens a window to make a layout around where you stand, with a grid drawn in the world (each grid square holds 3 x 3 launcher spots, one launcher wide each, so launchers can sit right next to each other).
 - Place mode: a ghost launcher follows your mouse and snaps to a spot; click to place. Grab and move mode: press on a launcher and let go on another spot. Select mode: click a launcher to see it.
