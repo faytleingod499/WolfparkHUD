@@ -780,7 +780,7 @@ func _ground(from, ignore = []):
 
 # over this window or the HUD itself
 func _mouse_over_panel():
-	for p in [panel, time_panel, hud.panel, hud.compact_button]:
+	for p in [panel, time_panel, hud.panel, hud.tray, hud.compact_button]:
 		if p != null and is_instance_valid(p) and p.is_visible_in_tree() and p.get_global_rect().has_point(p.get_viewport().get_mouse_position()):
 			return true
 	return false

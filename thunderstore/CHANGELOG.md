@@ -1,3 +1,8 @@
+## 1.37.0
+- The panel is more compact: the small icon buttons (admin, commands, message color, fireworks shows, weather, leaderboard) moved into a little menu. Press the new < button under the :: grip to slide it out beside the panel, and again to put it away. It remembers whether it was open. The buttons do what they always did.
+- The Shows button is now a small firecracker.
+- The two rows of the panel line up, and the panel is never wider than it needs to be.
+
 ## 1.36.0
 - Show Manager: a timeline along the bottom of the screen shows the whole show. Every launcher that joins shows is a bar in its own color, from its first rocket to its last spark, with a mark for every volley. All of them are visible at once, even with 100 launchers.
 - The selected launcher turns gold and its part of the show lights up. Click a bar to select its launcher (the list and the view from above follow), or point at one to see its times. The mouse wheel zooms in on a part, dragging moves along, and Show all goes back. A red line shows where a running show is.

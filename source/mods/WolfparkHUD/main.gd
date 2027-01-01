@@ -18,6 +18,7 @@ const CHALK_CANVASES = 4
 const CHALK_NAME_MAX = 32
 const CHALK_DEBOUNCE_MS = 1500
 const ARM_MS = 3000
+const TRAY_BUTTON_WIDTH = 20
 const DRAG_CLICK_PIXELS = 4 # a press that moves less than this is a click on the grip / the wolf button
 const COLOR_SLIDER_WIDTH = 150
 const COLOR_WHITE_END = 0.08 # the slider: white up to here, then the hues, then black from COLOR_BLACK_START
@@ -37,6 +38,11 @@ var panel
 var panel_scroll # holds the whole column: scrolls when the panel would run off the bottom of the screen
 var panel_column
 var grip
+# the little icon buttons live in a small menu that slides out beside the panel (the < button under the :: grip)
+var tray # the menu
+var tray_box
+var tray_button
+var tray_open = false
 var coin_label
 var feeds_label
 var feed_button
@@ -310,6 +316,21 @@ func _build_ui():
 	layer.add_child(compact_button)
 	_add_tooltip(compact_button, "Wolf Park", "Click to open the panel, drag to move it")
 
+	tray = PanelContainer.new()
+	tray.visible = false
+	tray.mouse_filter = Control.MOUSE_FILTER_STOP
+	tray.add_stylebox_override("panel", _glass(Color(0.06, 0.12, 0.18, 0.55), Color(0.55, 1.0, 1.0, 0.45), 10, 6))
+	layer.add_child(tray)
+	var tray_margin = MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		tray_margin.add_constant_override("margin_" + side, 6 if side == "left" or side == "right" else 4)
+	tray_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tray.add_child(tray_margin)
+	tray_box = HBoxContainer.new()
+	tray_box.add_constant_override("separation", 6)
+	tray_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tray_margin.add_child(tray_box)
+
 	var margin = MarginContainer.new()
 	margin.add_constant_override("margin_left", 10)
 	margin.add_constant_override("margin_right", 10)
@@ -340,11 +361,13 @@ func _build_ui():
 
 	# top: the drag grip, the title on the left, the coins and the times fed on the right
 	var row = HBoxContainer.new()
-	row.add_constant_override("separation", 10)
+	row.add_constant_override("separation", 8) # like the row below, so the two line up
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(row)
 
 	grip = Label.new()
+	grip.align = Label.ALIGN_CENTER
+	grip.rect_min_size = Vector2(TRAY_BUTTON_WIDTH, 0)
 	grip.text = "::"
 	grip.mouse_filter = Control.MOUSE_FILTER_STOP
 	grip.mouse_default_cursor_shape = Control.CURSOR_MOVE
@@ -352,15 +375,14 @@ func _build_ui():
 	row.add_child(grip)
 	_add_tooltip(grip, "Move", "Drag to move this window, click to fold it into a small button")
 
-	# the title, coins and fed count sit centred in the rest of the row
+	# the title, coins and fed count start level with the Feed Wolves button below
 	var info = HBoxContainer.new()
-	info.alignment = BoxContainer.ALIGN_CENTER
 	info.add_constant_override("separation", 10)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(info)
 
-	# admins get a button left of the title that opens the player list under the panel
+	# admins get a button (in the small menu, like the next ones) that opens the player list under the panel
 	admin_button = Button.new()
 	admin_button.visible = false
 	admin_button.focus_mode = Control.FOCUS_NONE
@@ -368,7 +390,7 @@ func _build_ui():
 	admin_button.connect("pressed", self, "_on_admin_toggle")
 	admin_button.connect("draw", self, "_draw_admin_icon")
 	_glass_button(admin_button)
-	info.add_child(admin_button)
+	tray_box.add_child(admin_button)
 	_add_tooltip(admin_button, "Admin", "Players on the server, with kick and ban")
 
 	help_button = Button.new()
@@ -378,7 +400,7 @@ func _build_ui():
 	help_button.rect_min_size = Vector2(24, 20)
 	help_button.connect("pressed", self, "_on_help_toggle")
 	_glass_button(help_button)
-	info.add_child(help_button)
+	tray_box.add_child(help_button)
 	_add_tooltip(help_button, "Commands", "Every command you can use here. Click one to type it in chat")
 
 	color_button = Button.new()
@@ -387,17 +409,17 @@ func _build_ui():
 	color_button.connect("pressed", self, "_on_color_toggle")
 	color_button.connect("draw", self, "_draw_color_swatch")
 	_glass_button(color_button)
-	info.add_child(color_button)
+	tray_box.add_child(color_button)
 	_add_tooltip(color_button, "Message colour", "The colour of server messages in your chat")
 
 	show_button = Button.new()
-	show_button.text = "Shows"
 	show_button.focus_mode = Control.FOCUS_NONE
 	show_button.rect_min_size = Vector2(24, 20)
 	show_button.visible = false
 	show_button.connect("pressed", self, "_on_show_button")
+	show_button.connect("draw", self, "_draw_firecracker")
 	_glass_button(show_button)
-	info.add_child(show_button)
+	tray_box.add_child(show_button)
 	_add_tooltip(show_button, "Fireworks show manager", "Admins: plan and place fireworks launchers on a grid")
 
 	weather_button = Button.new()
@@ -407,7 +429,7 @@ func _build_ui():
 	weather_button.connect("pressed", self, "_on_weather_toggle")
 	weather_button.connect("draw", self, "_draw_cloud")
 	_glass_button(weather_button)
-	info.add_child(weather_button)
+	tray_box.add_child(weather_button)
 	weather_tip = _add_tooltip(weather_button, "Turn off weather/theme.", "Hides the snow, falling snow and decorations for you only, which helps if your game runs slowly. Everyone else still sees them.")
 
 	title_label = Label.new()
@@ -433,14 +455,24 @@ func _build_ui():
 	button_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(button_row)
 
+	# under the grip: opens the small menu with the icon buttons
+	tray_button = Button.new()
+	tray_button.focus_mode = Control.FOCUS_NONE
+	tray_button.rect_min_size = Vector2(TRAY_BUTTON_WIDTH, 22)
+	tray_button.connect("pressed", self, "_on_tray_toggle")
+	tray_button.connect("draw", self, "_draw_tray_arrow")
+	_glass_button(tray_button)
+	button_row.add_child(tray_button)
+	_add_tooltip(tray_button, "More", "Shows or hides the small buttons")
+
 	# the leaderboard icon: a little clipboard that runs !wolves
 	board_button = Button.new()
 	board_button.focus_mode = Control.FOCUS_NONE
-	board_button.rect_min_size = Vector2(26, 22)
+	board_button.rect_min_size = Vector2(24, 20)
 	board_button.connect("pressed", self, "_on_board")
 	board_button.connect("draw", self, "_draw_clipboard")
 	_glass_button(board_button)
-	button_row.add_child(board_button)
+	tray_box.add_child(board_button)
 	_add_tooltip(board_button, "Leaderboard", "Who has fed the wolves the most")
 
 
@@ -1111,6 +1143,7 @@ func _refresh():
 		panel.visible = false
 		compact_button.visible = false
 		shop_panel.visible = false
+		tray.visible = false
 		dragging = false
 		_unlock_hud()
 		return
@@ -1120,6 +1153,7 @@ func _refresh():
 		panel.visible = false
 		compact_button.visible = false
 		shop_panel.visible = false
+		tray.visible = false
 		return
 
 	# only while nothing else is open, like the game's own hotbar. Our own lock on the game
@@ -1141,6 +1175,7 @@ func _refresh():
 	compact_button.visible = show and collapsed
 	if not show:
 		shop_panel.visible = false
+		tray.visible = false
 		_unlock_hud()
 		return
 
@@ -1150,9 +1185,11 @@ func _refresh():
 		if main != null and main.theme != null:
 			panel.theme = main.theme
 			shop_panel.theme = main.theme
+			tray.theme = main.theme
 			compact_button.theme = main.theme
 	if collapsed:
 		shop_panel.visible = false
+		tray.visible = false
 		_unlock_hud()
 		return
 
@@ -1211,6 +1248,7 @@ func _refresh():
 		feed_bar.visible = false
 
 	_fit_panel()
+	_place_tray()
 
 	# the gamble row only exists when the server has gambling
 	var gamble_on = gamble_max > 0
@@ -2946,6 +2984,8 @@ func _fit_panel():
 		panel.rect_size = Vector2() # shrink or grow to fit
 	if content <= height:
 		panel_scroll.scroll_vertical = 0
+	if panel.rect_size.x > panel.get_combined_minimum_size().x + 1:
+		panel.rect_size = Vector2() # no wider than its rows (the title and the coins change, and so does the font when joining)
 
 
 func _fit_help():
@@ -3342,6 +3382,63 @@ func _on_color_reset():
 	_save_config()
 
 
+# --- the small menu with the icon buttons ---
+
+func _on_tray_toggle():
+	tray_open = not tray_open
+	_place_tray()
+	_save_config()
+
+
+# beside the panel, level with its < button: on the left, or on the right when the panel is too close to the left edge
+func _tray_on_left():
+	return panel.rect_position.x >= tray.get_combined_minimum_size().x + 4
+
+
+func _place_tray():
+	tray.visible = tray_open and panel.visible
+	tray_button.update()
+	if not tray.visible:
+		return
+	tray.rect_size = Vector2() # as small as the buttons that are there
+	var x = panel.rect_position.x + panel.rect_size.x + 4
+	if _tray_on_left():
+		x = panel.rect_position.x - tray.rect_size.x - 4
+	var y = tray_button.rect_global_position.y + (tray_button.rect_size.y - tray.rect_size.y) / 2.0
+	var screen = get_viewport().get_visible_rect().size
+	tray.rect_position = Vector2(x, clamp(y, 0, max(0, screen.y - tray.rect_size.y))).floor()
+
+
+# points to where the menu comes out, and back at the panel while it is open
+func _draw_tray_arrow():
+	var b = tray_button
+	var o = b.rect_size / 2.0
+	var d = -1.0 if _tray_on_left() != tray_open else 1.0
+	var c = Color(0.55, 1.0, 1.0) if tray_open else Color(1, 1, 1, 0.95)
+	b.draw_polyline(PoolVector2Array([o + Vector2(-2.5 * d, -5), o + Vector2(2.5 * d, 0), o + Vector2(-2.5 * d, 5)]), c, 1.8, true)
+
+
+# a little firecracker: a red tube with a paper band, a curly fuse and a spark
+func _draw_firecracker():
+	var b = show_button
+	var open = show_manager != null and show_manager.is_open
+	var edge = Color(0.55, 1.0, 1.0) if open else Color(1, 1, 1, 0.95)
+	var mid = (b.rect_size / 2.0).floor()
+	b.draw_set_transform(mid + Vector2(-2.5, 3.0), 0.42, Vector2.ONE)
+	var tube = Rect2(-3.2, -5.5, 6.4, 11.5)
+	b.draw_rect(tube, Color(0.95, 0.25, 0.25))
+	b.draw_rect(Rect2(-3.2, -1.2, 6.4, 3.0), Color(1.0, 0.82, 0.35))
+	b.draw_polyline(PoolVector2Array([tube.position, Vector2(3.2, -5.5), tube.end, Vector2(-3.2, 6.0), tube.position]), edge, 1.1, true)
+	b.draw_set_transform(mid, 0.0, Vector2.ONE)
+	# the fuse from the top of the tube, and a four-pointed spark at its end
+	b.draw_polyline(PoolVector2Array([Vector2(-0.3, -2), Vector2(0.4, -4.5), Vector2(2.0, -6.0), Vector2(3.8, -6.2)]), edge, 1.2, true)
+	var tip = Vector2(6.5, -6.5)
+	var spark = Color(1.0, 0.9, 0.35)
+	b.draw_line(tip + Vector2(-3.5, 0), tip + Vector2(3.5, 0), spark, 1.0)
+	b.draw_line(tip + Vector2(0, -3.5), tip + Vector2(0, 3.5), spark, 1.0)
+	b.draw_rect(Rect2(tip - Vector2(1.5, 1.5), Vector2(3, 3)), spark)
+
+
 func _on_show_button():
 	if show_manager != null:
 		show_manager.toggle()
@@ -3434,6 +3531,8 @@ func _load_config():
 		prev_title = str(data["prev_title"])
 	if typeof(data) == TYPE_DICTIONARY and data.has("collapsed"):
 		collapsed = bool(data["collapsed"])
+	if typeof(data) == TYPE_DICTIONARY and data.has("tray_open"):
+		tray_open = bool(data["tray_open"])
 	if typeof(data) == TYPE_DICTIONARY and data.has("saves_open"):
 		chalk_saves_open = bool(data["saves_open"])
 	if typeof(data) == TYPE_DICTIONARY and data.has("chat_custom"):
@@ -3449,6 +3548,6 @@ func _save_config():
 	if file.open(CONFIG_PATH, File.WRITE) != OK:
 		return
 	file.store_string(to_json({"x": panel.rect_position.x, "y": panel.rect_position.y, "prev_title": prev_title,
-		"collapsed": collapsed, "chat_custom": chat_custom, "saves_open": chalk_saves_open,
+		"collapsed": collapsed, "chat_custom": chat_custom, "saves_open": chalk_saves_open, "tray_open": tray_open,
 		"weather_off": map_themes != null and map_themes.local_off}))
 	file.close()
