@@ -8,6 +8,7 @@ extends Node
 
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const TimelineScript = preload("res://mods/WolfparkHUD/show_timeline.gd")
+const GlyphScript = preload("res://mods/WolfparkHUD/glyphs.gd")
 const LOCK_ID = "WOLFPARK_SHOW"
 const SPOT = 0.94
 const SQUARES = 5 # grid squares drawn each way around the cursor
@@ -62,6 +63,12 @@ var at_feet = false # the view and the grid are to start where you stand (on ope
 var key_wait = 0.0 # until a held Q or E steps again
 var level_label = null
 var birds_check = null
+var size_check = null
+var sizes = null # how big every burst gets, drawn on the ground (see _update_sizes)
+var sizes_for = ""
+var ghost_sizes = null # the same for the launcher on the mouse
+var ghost_sizes_for = ""
+var refreshed = 0 # counts _refresh_ui, which runs whenever a launcher changed
 var cam = null # the camera above the grid, while it is used
 var cam_at = Vector3() # the point it looks down on
 var cam_height = CAM_START
@@ -304,6 +311,11 @@ func _make_panel():
 	checks.add_constant_override("separation", 14)
 	checks.add_child(birds_check)
 	checks.add_child(time_check)
+	size_check = CheckBox.new()
+	size_check.text = "Burst sizes"
+	size_check.pressed = true
+	size_check.focus_mode = Control.FOCUS_NONE
+	checks.add_child(size_check)
 	column.add_child(checks)
 	level_label = Label.new()
 	column.add_child(level_label)
@@ -653,6 +665,7 @@ func _refresh_ui():
 		info_label.text = "Pick a launcher in the list, or select one in the world, to see how it is set up."
 	else:
 		info_label.text = _describe(item2)
+	refreshed += 1
 	timeline.set_items(by_id.values(), _layout_ids())
 	timeline_text()
 	signature = _make_signature()
@@ -673,6 +686,11 @@ func _describe(item):
 	var t = "Launcher %d: %s, height %d m, %d rocket(s), %d burst(s) every %.1f s\n" % [item[4], shape, s[F.F_HEIGHT], s[F.F_ROCKETS], s[F.F_REPEATS], s[F.F_INTERVAL] / 10.0]
 	t += "Start delay %.1f s, takes about %.0f s in all. " % [s[F.F_DELAY] / 10.0, F.launcher_seconds(s)]
 	t += "Joins shows: " + ("yes" if s[F.F_INSHOWS] == 1 else "no")
+	t += "\nThe burst is about %.0f m wide" % burst_width(s)
+	if drift_of(s) > 0.3:
+		t += " and can end up %.1f m to any side. Set Spread to 0 to line it up exactly." % drift_of(s)
+	else:
+		t += ", straight above the launcher."
 	return t
 
 
@@ -717,6 +735,7 @@ func _process(delta):
 	_move_camera(delta, busy)
 	_update_cursor()
 	_update_marks()
+	_update_sizes()
 
 
 func _level_y():
@@ -983,6 +1002,189 @@ func _box_lines(ig, at):
 			ig.add_vertex(pair[1])
 
 
+# --- how big the bursts get ---
+# Flat on the ground under every launcher: a circle as wide as the burst, or for letters, faces, hearts and stars the shape
+# itself at its real size. Those always turn to whoever is watching, so lying here with their top to the top of the screen they
+# show what someone sees who stands at the bottom of it: a word can be read while it is put together. The dashed line around it
+# is how far it can end up, because rockets lean (the Spread setting) and, letters aside, no two bursts are quite the same size.
+
+func _update_sizes():
+	if not size_check.pressed:
+		for n in [sizes, ghost_sizes]:
+			if n != null and is_instance_valid(n):
+				n.visible = false
+		return
+	var zone = _zone()
+	if zone == null:
+		return
+	var yaw = _view_yaw()
+	var wide = _line_width()
+	var key = str([refreshed, selected, yaw, wide, grab_id])
+	if sizes == null or not is_instance_valid(sizes):
+		sizes = _lines_node(zone)
+		sizes_for = ""
+	sizes.visible = true
+	if key != sizes_for:
+		sizes_for = key
+		sizes.clear()
+		if by_id.empty():
+			sizes.visible = false
+			sizes_for = ""
+			return _update_ghost_size(zone, yaw, wide)
+		sizes.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var mine = _layout_ids()
+		for id in by_id.keys():
+			if id == selected or id == grab_id:
+				continue
+			var c = timeline._bar_color(by_id[id][5])
+			if not mine.has(id):
+				c = c.linear_interpolate(Color(0.55, 0.6, 0.65), 0.7)
+			_draw_size(sizes, by_id[id][1], by_id[id][5], Color(c.r, c.g, c.b, 0.75), yaw, wide)
+		var chosen = _item(selected)
+		if chosen != null and selected != grab_id:
+			_draw_size(sizes, chosen[1], chosen[5], Color(1.0, 0.8, 0.2, 1.0), yaw, wide * 1.6)
+		sizes.end()
+	_update_ghost_size(zone, yaw, wide)
+
+
+# the one on the mouse: what would be placed here, or the launcher that is being moved
+func _update_ghost_size(zone, yaw, wide):
+	var show = have_spot and ghost != null and is_instance_valid(ghost) and ghost.visible
+	if ghost_sizes == null or not is_instance_valid(ghost_sizes):
+		ghost_sizes = _lines_node(zone)
+		ghost_sizes_for = ""
+	ghost_sizes.visible = show
+	if not show:
+		return
+	var from = _item(grab_id) if grab_id != -1 else (_item(selected) if copy_check.pressed else null)
+	var s = from[5] if from != null else FireworksScript.default_settings()
+	var key = str([s, yaw, wide])
+	if key != ghost_sizes_for:
+		ghost_sizes_for = key
+		ghost_sizes.clear()
+		ghost_sizes.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_draw_size(ghost_sizes, Vector3(), s, Color(0.4, 1.0, 0.55, 1.0), yaw, wide * 1.3)
+		ghost_sizes.end()
+	var c = layouts[layout]["center"]
+	ghost_sizes.global_transform = Transform(Basis(), Vector3(c.x + spot.x * SPOT, _level_y(), c.z + spot.y * SPOT))
+
+
+# which way is up on the screen, in quarter turns like the grid
+func _view_yaw():
+	if cam != null and is_instance_valid(cam):
+		return cam_yaw
+	var now = _camera()
+	return round(now.global_transform.basis.get_euler().y / (PI / 2.0)) * PI / 2.0 if now != null else 0.0
+
+
+# about three pixels from any height (in steps, so zooming doesn't draw everything again all the time)
+func _line_width():
+	if cam == null or not is_instance_valid(cam):
+		return 0.08
+	return 0.0026 * pow(1.3, round(log(cam_height) / log(1.3)))
+
+
+# meters a burst can end up away from straight above its launcher: the rocket's lean
+func drift_of(s):
+	return s[FireworksScript.F_HEIGHT] * 1.06 * sin(deg2rad(s[FireworksScript.F_SPREAD]))
+
+
+# the lines of a shape that stands up facing the viewer, in units of the burst's radius; empty for the round ones
+func _flat_shape(s):
+	if s[FireworksScript.F_SHAPEMODE] != 0:
+		return [] # several shapes: their common circle
+	var shape = s[FireworksScript.F_SHAPE]
+	if shape >= GlyphScript.FIRST_LETTER:
+		return GlyphScript.strokes(shape)
+	var pts = []
+	if shape == 4: # the heart and the star, as in fireworks.gd
+		for k in range(41):
+			var a = TAU * k / 40.0
+			pts.append(Vector2(16.0 * pow(sin(a), 3), 13.0 * cos(a) - 5.0 * cos(2 * a) - 2.0 * cos(3 * a) - cos(4 * a) + 3.0) / 17.0)
+	elif shape == 5:
+		for k in range(11):
+			var a = PI / 2.0 + TAU * k / 10.0
+			pts.append(Vector2(cos(a), sin(a)) * (1.0 if k % 2 == 0 else 0.42))
+	return [pts] if not pts.empty() else []
+
+
+# meters from left to right
+func burst_width(s):
+	var strokes = _flat_shape(s)
+	if strokes.empty():
+		return 2.0 * s[FireworksScript.F_SIZE] * (1.12 if s[FireworksScript.F_SHAPE] == 6 and s[FireworksScript.F_SHAPEMODE] == 0 else 1.0)
+	var low = INF
+	var high = -INF
+	for stroke in strokes:
+		for p in stroke:
+			low = min(low, p.x)
+			high = max(high, p.x)
+	return (high - low) * s[FireworksScript.F_SIZE]
+
+
+func _draw_size(ig, at, s, color, yaw, wide):
+	at += Vector3(0, 0.03, 0)
+	var right = Vector3(1, 0, 0).rotated(Vector3.UP, yaw)
+	var up = Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
+	var radius = float(s[FireworksScript.F_SIZE])
+	var drift = drift_of(s)
+	var strokes = _flat_shape(s)
+	var faint = Color(color.r, color.g, color.b, color.a * 0.55)
+	if strokes.empty():
+		radius = burst_width(s) / 2.0
+		_ribbon(ig, _circle(at, radius), wide, color, false)
+		if drift > 0.3:
+			_ribbon(ig, _circle(at, radius * 1.08 + drift), wide * 0.8, faint, true)
+		return
+	var box = Rect2(strokes[0][0], Vector2())
+	for stroke in strokes:
+		var pts = []
+		for p in stroke:
+			box = box.expand(p)
+			pts.append(at + (right * p.x + up * p.y) * radius)
+		_ribbon(ig, pts, wide * 1.5, color, false)
+	if drift > 0.3:
+		var most = radius * (1.0 if FireworksScript.is_letter(s) else 1.08)
+		var a = box.position * most - Vector2(drift, 0)
+		var b = box.end * most + Vector2(drift, 0)
+		_ribbon(ig, _dashes([at + right * a.x + up * a.y, at + right * b.x + up * a.y, at + right * b.x + up * b.y, at + right * a.x + up * b.y, at + right * a.x + up * a.y]), wide * 0.8, faint, true)
+
+
+func _circle(at, radius):
+	var pts = []
+	for k in range(49):
+		pts.append(at + Vector3(cos(TAU * k / 48.0), 0, sin(TAU * k / 48.0)) * radius)
+	return pts
+
+
+# the same line in short pieces, so every other one can be left out
+func _dashes(pts):
+	var out = [pts[0]]
+	for k in range(pts.size() - 1):
+		var n = int(max(3, ceil(pts[k].distance_to(pts[k + 1]) / 1.2)))
+		n += 1 - n % 2 # odd: every side begins and ends with a piece that is drawn
+		for j in range(1, n + 1):
+			out.append(pts[k].linear_interpolate(pts[k + 1], float(j) / n))
+		if k < pts.size() - 2:
+			out.append(pts[k + 1])
+	return out
+
+
+# a flat band along the points; dashed: every other piece
+func _ribbon(ig, pts, wide, color, dashed):
+	ig.set_color(color)
+	for k in range(0, pts.size() - 1, 2 if dashed else 1):
+		var a = pts[k]
+		var b = pts[k + 1]
+		var along = (b - a).normalized() * wide * 0.5
+		var side = Vector3(-along.z, 0, along.x)
+		if not dashed: # closes the corners
+			a -= along
+			b += along
+		for v in [a - side, a + side, b + side, a - side, b + side, b - side]:
+			ig.add_vertex(v)
+
+
 # lines that are never hidden behind anything
 func _lines_node(zone):
 	var node = ImmediateGeometry.new()
@@ -991,6 +1193,7 @@ func _lines_node(zone):
 	mat.flags_transparent = true
 	mat.vertex_color_use_as_albedo = true
 	mat.flags_no_depth_test = true
+	mat.params_cull_mode = SpatialMaterial.CULL_DISABLED
 	mat.flags_do_not_receive_shadows = true
 	mat.render_priority = 10 # after the water, which would be drawn over them
 	node.material_override = mat
@@ -1068,13 +1271,17 @@ func _show_ghost(world, free):
 
 
 func _clear_world():
-	for n in [grid_mesh, ghost, marks]:
+	for n in [grid_mesh, ghost, marks, sizes, ghost_sizes]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 	grid_mesh = null
 	ghost = null
 	marks = null
 	marks_for = ""
+	sizes = null
+	sizes_for = ""
+	ghost_sizes = null
+	ghost_sizes_for = ""
 	drawn_for = Vector3(-1000, 0, 0)
 	built_layout = ""
 

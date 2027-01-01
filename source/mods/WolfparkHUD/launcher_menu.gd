@@ -180,6 +180,9 @@ func _input(event):
 
 func open(item):
 	_make_panel()
+	_close_drop()
+	if item[4] != open_id:
+		fire_in = -1.0 # a Save and fire that waits is for the launcher that was open before
 	open_id = item[4]
 	saved = item[5].duplicate()
 	settings = item[5].duplicate()
@@ -760,6 +763,7 @@ func _rainbow():
 # --- the values ---
 
 func _show_settings():
+	_drop_delay_focus()
 	for field in sliders.keys():
 		sliders[field].set_block_signals(true)
 		sliders[field].value = settings[field]
@@ -776,6 +780,17 @@ func _show_settings():
 			checks[key].pressed = (settings[FireworksScript.F_EFFECTS] & key) != 0
 		checks[key].set_block_signals(false)
 	_update_labels()
+
+
+# A delay box that is still being typed in keeps its text (see _update_labels). When other settings come in (another launcher,
+# a saved set, Defaults, Undo) that text belongs to the old ones: it would be saved over the new launcher's delay.
+func _drop_delay_focus():
+	if delay_hours == null:
+		return
+	_fill_delay_boxes() # first, because leaving a box takes over what is in it
+	for edit in [delay_hours, delay_minutes, delay_seconds]:
+		if edit.has_focus():
+			edit.release_focus()
 
 
 func _update_labels():

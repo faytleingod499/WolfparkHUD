@@ -430,6 +430,11 @@ func _parent():
 	return map._zone()
 
 
+# letters all burst at exactly their height and size, so the letters of a word stand on one line
+static func is_letter(s):
+	return s[F_SHAPE] >= GlyphScript.FIRST_LETTER and s[F_SHAPE] < GlyphScript.WOLF
+
+
 func _launch(pos, s, seed_r, r):
 	var rockets = 0
 	for piece in live:
@@ -446,7 +451,8 @@ func _launch(pos, s, seed_r, r):
 	var tilt = spread * (0.55 + 0.45 * rng.randf()) if n > 1 else spread * rng.randf()
 	var around = (float(r) / n * TAU + rng.randf_range(-0.3, 0.3)) if n > 1 else rng.randf() * TAU
 	var dir = Vector3(sin(tilt) * cos(around), cos(tilt), sin(tilt) * sin(around)).normalized()
-	var height = s[F_HEIGHT] * rng.randf_range(0.94, 1.06)
+	var vary = rng.randf_range(0.94, 1.06)
+	var height = s[F_HEIGHT] * (1.0 if is_letter(s) else vary)
 	var climb = height / CLIMB_SPEED
 	var trail = (s[F_EFFECTS] & FX_TRAIL) != 0
 	var node = MeshInstance.new()
@@ -483,7 +489,8 @@ func _burst(apex, s, seed_r):
 	rng.seed = seed_r ^ 0x5bd1e995
 	var fx = s[F_EFFECTS]
 	var shape = s[F_SHAPE]
-	var radius = s[F_SIZE] * rng.randf_range(0.92, 1.08)
+	var vary = rng.randf_range(0.92, 1.08)
+	var radius = s[F_SIZE] * (1.0 if is_letter(s) else vary)
 	var life = s[F_BURST] / 10.0
 	if shape == 2:
 		life *= 1.5 # willows hang

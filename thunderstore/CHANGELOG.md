@@ -1,3 +1,9 @@
+## 1.39.0
+- Show Manager: every launcher shows how big its burst gets, drawn on the ground at real size: a circle for round bursts, and letters, faces, hearts and stars as the shape itself, so a word can be read while you put it together (as seen from the bottom of the screen). The launcher on your mouse has it too, when placing and when moving. A dashed line shows how far a burst can end up because of its Spread. The "Burst sizes" box turns it off.
+- The selected launcher's information says how wide its burst is and how far Spread can move it.
+- Letters now burst at exactly the height and size that is set (other shapes still vary a little), so the letters of a word stand on one line.
+- Fixed: opening another launcher's settings, or loading saved ones, while the start delay was still being typed in kept the old delay, and Save wrote it to the other launcher.
+
 ## 1.38.1
 - Fixed: turning the weather/theme off and on again with the cloud button during a fireworks show lost the rest of the show. It now picks up where the show is for everyone else, also when the show began while it was off.
 - Fixed: leaving the server and coming back during a show did not sync it again without restarting the game.
