@@ -1,3 +1,11 @@
+## 1.42.0
+- Firework layouts are now one list. The launcher menu (L) and the Show Manager show the same layouts with the same buttons. Needs the newest server plugin, which turns the old saved layouts into layouts of that list (nothing is deleted).
+- "Save Layout" keeps the launchers as they are on the map now. Until then the list says "not saved", and "Undo changes" goes back to the last save. "Save as" keeps them under a new name.
+- "Hide" takes all launchers of a layout off the map without deleting it, and "Show" puts them back. If there are changes that are not saved, it asks first. This replaces Put away, Bring back and Remove all.
+- The launcher menu says which layout the launcher is in, and has a button that opens the Show Manager at that launcher.
+- Launchers that are in no layout can be saved as one where they stand, or added to the grid of a layout. Up to 30 layouts.
+- The Show Manager, its timeline and the launcher menu can be dragged by the title or any empty place, and stay where you put them. Double click the title to put them back.
+
 ## 1.41.0
 - Show Manager: a show can be started at any moment, as if it had been going that long. Click the times on the timeline (or an empty place) to put the green mark there and press "Play from". "Play from selected" starts one second before the selected launcher's part. Starting again takes the place of the show that is going. Needs the newest server plugin.
 - "Only for me" plays it on your screen only, so you can test while others are around. "Stop" ends the show.

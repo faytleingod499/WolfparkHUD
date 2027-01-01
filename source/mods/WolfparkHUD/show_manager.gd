@@ -9,7 +9,8 @@ extends Node
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const TimelineScript = preload("res://mods/WolfparkHUD/show_timeline.gd")
 const GlyphScript = preload("res://mods/WolfparkHUD/glyphs.gd")
-const NAME_LENGTH = 24 # the server cuts longer names
+const WindowDrag = preload("res://mods/WolfparkHUD/window_drag.gd")
+const LayoutBar = preload("res://mods/WolfparkHUD/layout_bar.gd")
 const LOCK_ID = "WOLFPARK_SHOW"
 const SPOT = 0.94
 const SQUARES = 5 # grid squares drawn each way around the cursor
@@ -30,10 +31,10 @@ var hud = null
 var panel = null
 var title = null
 var status = null
-var layout_drop = null
-var pull_drop = null # what to pull onto the grid: the loose launchers, or a saved layout
-var pull_names = []
-var name_edit = null
+var bar = null # the layout controls (layout_bar.gd), the same as in a launcher's menu
+var panel_drag = null # the windows can be dragged (window_drag.gd)
+var time_drag = null
+var name_edit = null # the bar's name box
 var list = null
 var listed = [] # the launcher ids in the list, in its order
 var by_id = {} # launcher id -> its item, see _item
@@ -57,12 +58,11 @@ var play_sel_button = null
 var stop_button = null
 var edit_button = null
 var only_me = null
-var clear_sure = 0.0 # seconds left for the second click on Remove all
-var away_button = null
-var back_button = null
-var clear_button = null
 var was_playing = false
-var layouts = {} # name -> {"center": Vector3, "ids": [launcher ids], "away": how many are put away}
+# The one list of firework layouts, for this window and the launcher menu: name -> {"center": Vector3, "ids": [launchers on the
+# map], "shown": it is on the map, "saved": launchers in the last save (-1: never saved), "unsaved": changed since, "old": from
+# an older server plugin}
+var layouts = {}
 var pending = {}
 var pending_parts = 0
 var layout = "" # the layout being worked on
@@ -128,24 +128,28 @@ func take_line(line):
 	for p in range(1, parts + 1):
 		for entry in str(pending[p]).split(";", false):
 			var g = entry.split("~")
+			var name = g[0]
+			if g.size() == 3 and g[1] == "h":
+				fresh[name] = {"center": Vector3(), "ids": [], "shown": false, "saved": int(g[2]), "unsaved": false, "old": false}
+				continue
 			if g.size() < 4 or not (g[1].is_valid_integer() and g[2].is_valid_integer() and g[3].is_valid_integer()):
 				continue
-			var name = g[0]
 			if not fresh.has(name):
-				fresh[name] = {"center": Vector3(int(g[1]), int(g[2]), int(g[3])) / 100.0, "ids": [], "away": 0}
+				fresh[name] = {"center": Vector3(int(g[1]), int(g[2]), int(g[3])) / 100.0, "ids": [], "shown": true, "saved": 0, "unsaved": false, "old": g.size() < 8}
 			if g.size() > 4:
 				for id in g[4].split(".", false):
 					if id.is_valid_integer():
 						fresh[name]["ids"].append(int(id))
-			if g.size() > 5 and g[5].is_valid_integer():
-				fresh[name]["away"] = int(g[5])
+			if g.size() > 7:
+				fresh[name]["saved"] = int(g[6])
+				fresh[name]["unsaved"] = g[7] == "1"
 	pending.clear()
 	pending_parts = 0
 	layouts = fresh
 	if making != "":
 		var made = _same_name(making)
 		if made == "":
-			_refresh_ui() # an older list: the one with the new layout is still on its way
+			_list_changed() # an older list: the one with the new layout is still on its way
 			return
 		making = ""
 		layout = made
@@ -157,10 +161,19 @@ func take_line(line):
 		layout = _same_name(layout)
 	if layout == "" and not layouts.empty():
 		layout = _nearest_layout()
+	_list_changed()
+
+
+func _list_changed():
 	_refresh_ui()
+	if hud.launcher_menu != null:
+		hud.launcher_menu.layouts_changed()
 
 
-# the layout with that name as the server writes it ("" when there is none): it doesn't tell capitals apart
+func on_map(name):
+	return layouts.has(name) and layouts[name]["shown"]
+
+
 func _same_name(name):
 	for n in layouts.keys():
 		if n.to_lower() == name.to_lower():
@@ -185,7 +198,6 @@ func open():
 	watching = false
 	panel.visible = true
 	hud._send_hidden("!fwgrid list")
-	hud._send_hidden("!fwlayout list")
 	_set_status("")
 	_refresh_ui()
 	cam_layout = ""
@@ -197,7 +209,7 @@ func open():
 func _place_panel():
 	if panel != null and panel.visible:
 		var size = panel.get_viewport_rect().size
-		panel.rect_position = Vector2(size.x - panel.rect_size.x - 12, 70).floor()
+		panel_drag.place(Vector2(size.x - panel.rect_size.x - 12, 70))
 		_place_timeline()
 
 
@@ -209,7 +221,7 @@ func _place_timeline():
 	var size = panel.get_viewport_rect().size
 	time_panel.visible = is_open and (time_check.pressed or watching)
 	time_panel.rect_size = Vector2(size.x * 0.7 - 12, 0)
-	time_panel.rect_position = Vector2(size.x * 0.3, size.y - time_panel.rect_size.y - 12).floor()
+	time_drag.place(Vector2(size.x * 0.3, size.y - time_panel.rect_size.y - 12))
 
 
 func close():
@@ -222,7 +234,7 @@ func close():
 		time_panel.visible = false
 	waiting.clear()
 	making = ""
-	_not_sure()
+	bar._end_ask()
 	_release_typing()
 	_clear_world()
 	_stop_camera()
@@ -297,49 +309,20 @@ func _make_panel():
 	title.add_color_override("font_color", Color(1, 1, 1))
 	top.add_child(title)
 	top.add_child(_button("Close", "close"))
+	panel_drag = WindowDrag.new()
+	panel_drag.hud = hud
+	panel_drag.window = panel
+	panel_drag.key = "manager"
+	panel_drag.attach(top, title)
+	panel_drag.connect("put_back", self, "_place_panel")
 
-	var row = HBoxContainer.new()
-	column.add_child(row)
-	var l = Label.new()
-	l.text = "Layout"
-	row.add_child(l)
-	layout_drop = OptionButton.new()
-	layout_drop.focus_mode = Control.FOCUS_NONE
-	layout_drop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hud._glass_button(layout_drop)
-	layout_drop.connect("item_selected", self, "_on_layout_picked")
-	row.add_child(layout_drop)
-	row.add_child(_button("Delete", "delete"))
-
-	var row2 = HBoxContainer.new()
-	column.add_child(row2)
-	name_edit = LineEdit.new()
-	name_edit.placeholder_text = "New layout name"
-	name_edit.max_length = NAME_LENGTH
-	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_edit.connect("text_entered", self, "_on_name_entered")
-	row2.add_child(name_edit)
-	row2.add_child(_button("New layout at my feet", "new"))
-
-	# the whole layout at once: off the map and back, or gone for good
-	var row4 = HBoxContainer.new()
-	column.add_child(row4)
-	away_button = _button("Put away", "away")
-	back_button = _button("Bring back", "back")
-	clear_button = _button("Remove all", "clear")
-	for b in [away_button, back_button, clear_button]:
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row4.add_child(b)
-
-	var row3 = HBoxContainer.new()
-	column.add_child(row3)
-	pull_drop = OptionButton.new()
-	pull_drop.focus_mode = Control.FOCUS_NONE
-	pull_drop.clip_text = true
-	pull_drop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hud._glass_button(pull_drop)
-	row3.add_child(pull_drop)
-	row3.add_child(_button("Pull onto grid", "pull"))
+	bar = LayoutBar.new()
+	bar.hud = hud
+	bar.host = self
+	bar.manager = true
+	column.add_child(bar)
+	bar.build()
+	name_edit = bar.name_edit
 
 	var modes = HBoxContainer.new()
 	column.add_child(modes)
@@ -431,6 +414,12 @@ func _make_timeline():
 	edit_button = _button("Back to editing", "unwatch")
 	for b in [play_button, play_sel_button, stop_button, edit_button, _button("Show all", "time_all")]:
 		top.add_child(b)
+	time_drag = WindowDrag.new()
+	time_drag.hud = hud
+	time_drag.window = time_panel
+	time_drag.key = "timeline"
+	time_drag.attach(top, time_label)
+	time_drag.connect("put_back", self, "_place_timeline")
 	timeline = TimelineScript.new()
 	timeline.manager = self
 	timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -509,7 +498,7 @@ func _watch():
 	grab_id = -1
 	have_spot = false
 	panel.visible = false
-	_not_sure()
+	bar._end_ask()
 	_release_typing()
 	_clear_world()
 	_stop_camera()
@@ -553,15 +542,6 @@ func _on_button(action):
 		grab_id = -1
 		for i in range(mode_buttons.size()):
 			mode_buttons[i].pressed = i == mode
-	elif action == "new":
-		_new_layout()
-	elif action == "pull":
-		_pull()
-	elif action == "delete":
-		if layout != "" and _send("!fwgrid delete " + _wire_name(layout)):
-			_set_status("Deleting layout " + layout + "...")
-	elif action == "away" or action == "back" or action == "clear":
-		_whole_layout(action)
 	elif action == "remove":
 		if selected != -1 and _send("!fwgrid remove " + str(selected)):
 			selected = -1
@@ -583,56 +563,6 @@ func _on_button(action):
 			hud.launcher_menu.open(item)
 
 
-# every launcher of the open layout: away (off the map, the layout keeps them), back, or clear (gone for good, asks first)
-func _whole_layout(action):
-	if not layouts.has(layout):
-		_set_status("Open a layout first.")
-		return
-	var out = layouts[layout]["ids"].size()
-	var stored = layouts[layout]["away"]
-	if action == "away" and out == 0:
-		_set_status("Layout " + layout + " has no launchers on the map.")
-	elif action == "back" and stored == 0:
-		_set_status("Layout " + layout + " has no launchers put away.")
-	elif action == "clear" and out + stored == 0:
-		_set_status("Layout " + layout + " has no launchers.")
-	elif action == "clear" and clear_sure <= 0.0:
-		clear_sure = 6.0
-		clear_button.text = "Sure?"
-		_set_status("This removes all " + str(out + stored) + " launchers of " + layout + " for good. Click Sure? to do it.")
-		return
-	elif _send("!fwgrid " + action + " " + _wire_name(layout)):
-		selected = -1
-		grab_id = -1
-		waiting.clear()
-		if action == "away":
-			_set_status("Putting away " + str(out) + " launchers. Bring back puts them where they were.")
-		elif action == "back":
-			_set_status("Bringing back " + str(stored) + " launchers...")
-		else:
-			_set_status("Removing all launchers of " + layout + "...")
-	_not_sure()
-
-
-func _not_sure():
-	clear_sure = 0.0
-	if clear_button != null:
-		clear_button.text = "Remove all"
-
-
-# old launchers onto the grid: each goes to the free spot nearest to where it stands
-func _pull():
-	if layout == "":
-		_set_status("Make a layout first, near the old launchers: they are pulled onto its grid.")
-		return
-	var from = pull_names[pull_drop.selected] if pull_drop.selected >= 0 and pull_drop.selected < pull_names.size() else ""
-	if from == "" and _loose_count() == 0:
-		_set_status("Every launcher on the map is in a layout already. Choose a saved layout to bring in its launchers.")
-		return
-	if _send("!fwgrid pull " + _wire_name(layout) + (" " + from if from != "" else "")):
-		_set_status("Pulling " + ("the loose launchers" if from == "" else "saved layout " + from) + " onto " + layout + "...")
-
-
 func _loose_count():
 	var n = 0
 	for id in _other_ids():
@@ -641,22 +571,22 @@ func _loose_count():
 	return n
 
 
-# the choices for Pull onto grid; the one that was chosen stays
-func _fill_pull():
-	var saved = hud.map_themes.fw_layouts
-	var was = pull_names[pull_drop.selected] if pull_drop.selected >= 0 and pull_drop.selected < pull_names.size() else ""
-	var names = saved.keys()
-	names.sort()
-	pull_names = [""] + names
-	pull_drop.clear()
-	pull_drop.add_item("Loose launchers (" + str(_loose_count()) + ")")
-	for n in names:
-		pull_drop.add_item("Saved: " + n + " (" + str(saved[n]) + ")")
-	pull_drop.select(int(max(0, pull_names.find(was))))
-
-
-func _on_name_entered(_text):
-	_new_layout()
+# the launchers of a layout that don't stand on the spots of its grid (from saved layouts of before there was a grid, or put
+# down with !mapadd)
+func between_spots(name):
+	if not on_map(name):
+		return 0
+	var c = layouts[name]["center"]
+	var n = 0
+	for id in layouts[name]["ids"]:
+		var item = _item(id)
+		if item == null:
+			continue
+		var x = (item[1].x - c.x) / SPOT
+		var z = (item[1].z - c.z) / SPOT
+		if abs(x - round(x)) > 0.03 or abs(z - round(z)) > 0.03 or item[3] != 100:
+			n += 1
+	return n
 
 
 # after typing, the keys belong to the camera again
@@ -672,17 +602,7 @@ func _typing():
 
 # the launcher settings menu is open on top of this window, or a list is folded out
 func _covered():
-	return (hud.launcher_menu != null and hud.launcher_menu.open_id != -1) or layout_drop.get_popup().visible or pull_drop.get_popup().visible
-
-
-func _clean_name(text):
-	var out = ""
-	for c in text.strip_edges():
-		if (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "-" or c == "_":
-			out += c
-		elif c == " ":
-			out += "_"
-	return out.left(NAME_LENGTH)
+	return (hud.launcher_menu != null and hud.launcher_menu.open_id != -1) or bar.drop.get_popup().visible
 
 
 func _wire_name(n):
@@ -690,15 +610,15 @@ func _wire_name(n):
 
 
 func _new_layout():
-	var name = _clean_name(name_edit.text)
+	var name = bar.clean_name(name_edit.text)
 	if name == "":
 		_set_status("Type a name for the layout first (letters and numbers).")
 		return
 	if _same_name(name) != "":
 		_set_status("There already is a layout called " + _same_name(name) + ". Choose another name, or open it in the Layout list.")
 		return
-	if layouts.size() >= 20:
-		_set_status("There are 20 layouts, the most there can be. Delete one first.")
+	if layouts.size() >= bar.MAX_LAYOUTS:
+		_set_status("There are " + str(bar.MAX_LAYOUTS) + " layouts, the most there can be. Delete one first.")
 		return
 	var p = _feet()
 	if p == null:
@@ -729,22 +649,41 @@ func _feet():
 # the layout whose center is nearest to you
 func _nearest_layout():
 	var p = _feet()
-	var best = layouts.keys()[0]
+	var names = []
+	for n in layouts.keys():
+		if on_map(n):
+			names.append(n)
+	if names.empty():
+		names = layouts.keys()
+	names.sort()
+	var best = names[0]
 	if p != null:
-		for n in layouts.keys():
+		for n in names:
 			if layouts[n]["center"].distance_to(p) < layouts[best]["center"].distance_to(p):
 				best = n
 	return best
 
 
-func _on_layout_picked(index):
-	if index >= 0 and index < layout_drop.get_item_count():
-		layout = layout_drop.get_item_metadata(index)
-		_not_sure()
-		selected = -1
-		grab_id = -1
-		waiting.clear()
-		_refresh_ui()
+func layout_picked(name):
+	layout = name
+	selected = -1
+	grab_id = -1
+	waiting.clear()
+	_refresh_ui()
+
+
+# what the layout bar needs to know from its window (see launcher_menu.gd): here every change is sent at once
+func before_layout_save():
+	pass
+
+
+func has_unsent():
+	return false
+
+
+func layout_done(_action):
+	grab_id = -1
+	waiting.clear()
 
 
 func _on_list_picked(index):
@@ -795,7 +734,7 @@ func _layout_of(id):
 
 
 func _spot_of(item):
-	if not layouts.has(layout):
+	if not on_map(layout):
 		return Vector2(0, 0)
 	var c = layouts[layout]["center"]
 	return Vector2(round((item[1].x - c.x) / SPOT), round((item[1].z - c.z) / SPOT))
@@ -812,24 +751,7 @@ func _id_at(s):
 func _refresh_ui():
 	if panel == null:
 		return
-	layout_drop.clear()
-	var keys = layouts.keys()
-	keys.sort()
-	var at = -1
-	for k in keys:
-		# how many launchers it has out, and put away
-		var stored = layouts[k]["away"]
-		layout_drop.add_item(k + " (" + str(layouts[k]["ids"].size()) + (", " + str(stored) + " away" if stored > 0 else "") + ")")
-		layout_drop.set_item_metadata(layout_drop.get_item_count() - 1, k)
-		if k == layout:
-			at = layout_drop.get_item_count() - 1
-	if at != -1:
-		layout_drop.select(at)
-	var here = layouts.get(layout, {"ids": [], "away": 0})
-	away_button.disabled = here["ids"].empty()
-	back_button.disabled = here["away"] == 0
-	clear_button.disabled = here["ids"].empty() and here["away"] == 0
-	_fill_pull()
+	bar.refresh()
 	list.clear()
 	listed = []
 	for id in _layout_ids():
@@ -895,7 +817,7 @@ func _make_signature():
 			sig += "@" + str(_spot_of(item)) + str(item[1].y) + str(item[5])
 	for id in _other_ids():
 		sig += "|" + str(id) + str(_item(id)[5]) + _layout_of(id)
-	sig += str(hud.map_themes.fw_layouts)
+	sig += str(layouts)
 	return sig + "#" + str(selected)
 
 
@@ -926,17 +848,13 @@ func _process(delta):
 		waiting[s] -= delta
 		if waiting[s] <= 0.0 or _id_at(s) != -1:
 			waiting.erase(s)
-	if clear_sure > 0.0:
-		clear_sure -= delta
-		if clear_sure <= 0.0:
-			_not_sure()
 	if making != "":
 		making_left -= delta
 		if making_left <= 0.0:
 			_set_status("The server didn't answer, so layout " + making + " may not have been made. Try again.")
 			making = ""
 			hud._send_hidden("!fwgrid list")
-	if not layouts.has(layout):
+	if not on_map(layout):
 		_clear_world()
 		_stop_camera()
 		return
@@ -1517,7 +1435,7 @@ func _input(event):
 			return
 	if event.button_index != BUTTON_LEFT:
 		return
-	if not layouts.has(layout):
+	if not on_map(layout):
 		grab_id = -1
 		return
 	if event.pressed:

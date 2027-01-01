@@ -7,6 +7,7 @@ extends Node
 # On such a server, anything you type that starts with ! goes only to the server and is not shown in chat.
 
 const CONFIG_PATH = "user://wolfparkhud.json"
+var window_places = {} # the fireworks windows that were dragged somewhere: name -> position (window_drag.gd)
 # the titles this mod adds: file name (also the id part), text shown under the name
 const TITLES = [["lonely", "Lonely"], ["battery_charger", "Battery Charger"]]
 const DEFAULT_POS = Vector2(16, 52)
@@ -3547,6 +3548,11 @@ func _load_config():
 	if typeof(data) == TYPE_DICTIONARY and data.has("chat_custom"):
 		var saved = str(data["chat_custom"]).replace("#", "")
 		chat_custom = saved.to_upper() if saved.length() == 6 and saved.is_valid_hex_number() else ""
+	if typeof(data) == TYPE_DICTIONARY and typeof(data.get("windows")) == TYPE_DICTIONARY:
+		for name in data["windows"].keys():
+			var at = data["windows"][name]
+			if typeof(at) == TYPE_ARRAY and at.size() == 2:
+				window_places[name] = Vector2(float(at[0]), float(at[1]))
 	if typeof(data) == TYPE_DICTIONARY and data.has("weather_off") and map_themes != null:
 		map_themes.set_local_off(bool(data["weather_off"]))
 	_update_weather_button()
@@ -3556,7 +3562,10 @@ func _save_config():
 	var file = File.new()
 	if file.open(CONFIG_PATH, File.WRITE) != OK:
 		return
-	file.store_string(to_json({"x": panel.rect_position.x, "y": panel.rect_position.y, "prev_title": prev_title,
+	var windows = {}
+	for name in window_places.keys():
+		windows[name] = [window_places[name].x, window_places[name].y]
+	file.store_string(to_json({"windows": windows, "x": panel.rect_position.x, "y": panel.rect_position.y, "prev_title": prev_title,
 		"collapsed": collapsed, "chat_custom": chat_custom, "saves_open": chalk_saves_open, "tray_open": tray_open,
 		"weather_off": map_themes != null and map_themes.local_off}))
 	file.close()
