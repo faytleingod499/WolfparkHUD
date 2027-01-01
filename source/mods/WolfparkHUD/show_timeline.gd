@@ -2,7 +2,8 @@ extends Control
 # The Show Manager's timeline: every launcher that joins shows, as a bar from its first rocket to its last spark, all on one
 # time line from the start of the show to its end. A show starts every one of them at 0:00 and each waits its own start delay.
 # The chosen launcher is gold, with its part of the show lit up from top to bottom. Click a bar to choose it. The mouse wheel
-# zooms in on a part, dragging moves along, Show all goes back.
+# zooms in on a part, dragging moves along, Show all goes back. A click on the times (or on an empty place) puts the green mark
+# there: the moment "Play from" starts the show at.
 
 const FireworksScript = preload("res://mods/WolfparkHUD/fireworks.gd")
 const AXIS = 20.0 # height of the strip with the times
@@ -11,6 +12,7 @@ const ROW_MIN = 12.0 # with more launchers than fit at this height, bars that do
 const AREA = 180.0 # the most height the rows get
 const MIN_BAR = 4.0 # pixels, so a short firework in an hour-long show can still be seen and clicked
 const STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800]
+const MARK = Color(0.45, 1.0, 0.5)
 const GOLD = Color(1.0, 0.8, 0.2)
 
 var manager = null # show_manager.gd
@@ -23,6 +25,9 @@ var from = 0.0 # the part that is shown: first second and how many
 var span = 0.0
 var hover = -1
 var drag_x = null
+var press_x = null # where the mouse went down on an empty place: a click if it goes up there too
+var marking = false # the green mark is being dragged along the times
+var mark = 0.0 # seconds
 
 
 func _ready():
@@ -48,6 +53,7 @@ func set_items(items, mine):
 			"volleys": int(s[FireworksScript.F_REPEATS]), "color": _bar_color(s), "mine": mine.has(item[4]), "row": 0,
 			"name": manager.shape_text(s)})
 	bars.sort_custom(self, "_earlier")
+	mark = clamp(mark, 0.0, max(0.0, length - 0.1))
 	if all:
 		show_all()
 	else:
@@ -68,6 +74,16 @@ static func _bar_color(s):
 
 func is_all():
 	return span >= length - 0.001
+
+
+func set_mark(seconds):
+	mark = clamp(stepify(seconds, 0.1), 0.0, max(0.0, stepify(length - 0.1, 0.1)))
+	manager.timeline_text()
+	update()
+
+
+func _mark_at(x):
+	set_mark(from + clamp(x / rect_size.x, 0.0, 1.0) * span)
 
 
 func show_all():
@@ -187,6 +203,12 @@ func _draw():
 			_draw_bar(b, false, chosen != null, ascent)
 	if chosen != null:
 		_draw_bar(chosen, true, false, ascent)
+	# where Play starts
+	var mx = x_of(mark)
+	if mx >= -1.0 and mx <= size.x + 1.0:
+		mx = clamp(mx, 1.0, size.x - 1.0)
+		draw_line(Vector2(mx, 0), Vector2(mx, size.y), MARK, 2.0)
+		draw_colored_polygon(PoolVector2Array([Vector2(mx - 7, AXIS - 9), Vector2(mx + 7, AXIS - 9), Vector2(mx, AXIS + 3)]), MARK)
 	# where a show that is going on is now
 	var now = manager.show_time()
 	if now >= 0.0 and now <= length:
@@ -235,6 +257,9 @@ func _draw_bar(b, chosen, dim, ascent):
 
 func _gui_input(event):
 	if event is InputEventMouseMotion:
+		if marking:
+			_mark_at(event.position.x)
+			return
 		if drag_x != null:
 			_set_view(from - (event.position.x - drag_x) / rect_size.x * span, span)
 			drag_x = event.position.x
@@ -246,12 +271,21 @@ func _gui_input(event):
 	elif event is InputEventMouseButton:
 		if event.button_index == BUTTON_LEFT:
 			drag_x = null
-			if event.pressed:
+			if not event.pressed:
+				if press_x != null and abs(event.position.x - press_x) < 4.0:
+					_mark_at(event.position.x)
+				press_x = null
+				marking = false
+			elif event.position.y <= AXIS:
+				marking = true
+				_mark_at(event.position.x)
+			else:
 				var id = bar_at(event.position)
 				if id != -1:
 					manager.select(id)
 				else:
 					drag_x = event.position.x
+					press_x = drag_x
 		elif event.pressed and event.button_index in [BUTTON_WHEEL_UP, BUTTON_WHEEL_DOWN]:
 			# the time under the mouse stays where it is
 			var part = event.position.x / rect_size.x

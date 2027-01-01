@@ -49,10 +49,19 @@ var locked_hud = null
 
 var making = "" # the new layout the server was asked for: nothing is placed until it is there, and then it is the open one
 var making_left = 0.0
+var watching = false # a show plays: the window is folded down to the timeline and you can walk around
+var play_wait = 0.0 # seconds until Play can be pressed again (every press is a few chat lines for everyone)
+var test_show = false # the last show that was played is only on this screen
+var play_button = null
+var play_sel_button = null
+var stop_button = null
+var edit_button = null
+var only_me = null
 var clear_sure = 0.0 # seconds left for the second click on Remove all
 var away_button = null
 var back_button = null
 var clear_button = null
+var was_playing = false
 var layouts = {} # name -> {"center": Vector3, "ids": [launcher ids], "away": how many are put away}
 var pending = {}
 var pending_parts = 0
@@ -173,6 +182,7 @@ func open():
 		return
 	_make_panel()
 	is_open = true
+	watching = false
 	panel.visible = true
 	hud._send_hidden("!fwgrid list")
 	hud._send_hidden("!fwlayout list")
@@ -195,14 +205,16 @@ func _place_panel():
 func _place_timeline():
 	if time_panel == null:
 		return
+	edit_button.visible = watching
 	var size = panel.get_viewport_rect().size
-	time_panel.visible = is_open and time_check.pressed
+	time_panel.visible = is_open and (time_check.pressed or watching)
 	time_panel.rect_size = Vector2(size.x * 0.7 - 12, 0)
 	time_panel.rect_position = Vector2(size.x * 0.3, size.y - time_panel.rect_size.y - 12).floor()
 
 
 func close():
 	is_open = false
+	watching = false
 	grab_id = -1
 	have_spot = false
 	if panel != null:
@@ -219,7 +231,7 @@ func close():
 
 
 func _unlock_late():
-	if not is_open:
+	if not is_open or watching:
 		_unlock()
 
 
@@ -409,7 +421,16 @@ func _make_timeline():
 	time_label.clip_text = true
 	time_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(time_label)
-	top.add_child(_button("Show all", "time_all"))
+	only_me = CheckBox.new()
+	only_me.text = "Only for me"
+	only_me.focus_mode = Control.FOCUS_NONE
+	top.add_child(only_me)
+	play_button = _button("Play from 0:00", "play")
+	play_sel_button = _button("Play from selected", "play_sel")
+	stop_button = _button("Stop", "stop")
+	edit_button = _button("Back to editing", "unwatch")
+	for b in [play_button, play_sel_button, stop_button, edit_button, _button("Show all", "time_all")]:
+		top.add_child(b)
 	timeline = TimelineScript.new()
 	timeline.manager = self
 	timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -437,7 +458,71 @@ func timeline_text():
 		text += "   |   Launcher " + str(b["id"]) + " (" + b["name"] + "): " + timeline.time_text(b["start"], true) + " to " + timeline.time_text(b["end"], true)
 	elif _item(selected) != null:
 		text += "   |   Launcher " + str(selected) + " does not join shows"
+	var now = show_time()
+	if now >= 0.0 and now <= timeline.length:
+		text = "Playing " + timeline.time_text(now) + " of " + text.substr(12)
 	time_label.text = text
+	play_button.text = "Play from " + timeline.time_text(timeline.mark, true)
+	play_button.disabled = timeline.bars.empty() or play_wait > 0.0
+	play_sel_button.disabled = timeline.bar_of(selected) == null or play_wait > 0.0
+	stop_button.disabled = not _fireworks_busy()
+
+
+func _fireworks_busy():
+	return hud.map_themes != null and hud.map_themes.fireworks != null and hud.map_themes.fireworks.busy()
+
+
+# Starts the show at the green mark, as if it had been going that long. Everyone sees it, or only this screen ("Only for me").
+# The window folds down to the timeline meanwhile: from above, and standing still, there is little to see of a show.
+func _play(seconds):
+	if timeline.bars.empty() or play_wait > 0.0 or hud.map_themes == null:
+		return
+	if hud.map_themes.local_off:
+		_set_status("Your weather and themes are turned off, and fireworks with them. Turn them on with the cloud button.")
+		return
+	timeline.set_mark(seconds)
+	if only_me.pressed:
+		var ids = []
+		for b in timeline.bars:
+			ids.append(str(b["id"]))
+		hud.map_themes.fireworks.take_show("wpk:%d:%s:%d:1" % [randi() % 2000000000 + 1, PoolStringArray(ids).join("-"), int(round(timeline.mark * 10.0))])
+	elif not _send("!fireworks %.1f" % timeline.mark):
+		return
+	test_show = only_me.pressed
+	play_wait = 1.0
+	_watch()
+	timeline_text()
+
+
+func _stop_show():
+	if test_show:
+		hud.map_themes.fireworks.take_show("wpk:0:stop")
+		test_show = false
+	else:
+		_send("!fireworks stop")
+
+
+func _watch():
+	if watching:
+		return
+	watching = true
+	grab_id = -1
+	have_spot = false
+	panel.visible = false
+	_not_sure()
+	_release_typing()
+	_clear_world()
+	_stop_camera()
+	_unlock()
+	_place_timeline()
+
+
+func _unwatch():
+	watching = false
+	panel.visible = true
+	_lock()
+	_refresh_ui()
+	call_deferred("_place_panel")
 
 
 # seconds into the show that is going on, -1 when there is none
@@ -480,6 +565,16 @@ func _on_button(action):
 	elif action == "remove":
 		if selected != -1 and _send("!fwgrid remove " + str(selected)):
 			selected = -1
+	elif action == "play":
+		_play(timeline.mark)
+	elif action == "play_sel":
+		var b = timeline.bar_of(selected)
+		if b != null:
+			_play(max(0.0, b["start"] - 1.0)) # a moment to look up
+	elif action == "stop":
+		_stop_show()
+	elif action == "unwatch":
+		_unwatch()
 	elif action == "time_all":
 		timeline.show_all()
 	elif action == "edit":
@@ -817,8 +912,16 @@ func _process(delta):
 		poll = 0.0
 		if _make_signature() != signature:
 			_refresh_ui()
-	if time_panel.visible and show_time() >= 0.0 and show_time() < timeline.length + 1.0:
+	if time_panel.visible and (show_time() >= 0.0 or was_playing):
 		timeline.update() # the red line moves
+		timeline_text()
+		was_playing = show_time() >= 0.0
+	if play_wait > 0.0:
+		play_wait -= delta
+		if play_wait <= 0.0:
+			timeline_text()
+	if watching:
+		return
 	for s in waiting.keys():
 		waiting[s] -= delta
 		if waiting[s] <= 0.0 or _id_at(s) != -1:
@@ -1394,7 +1497,7 @@ func _clear_world():
 
 
 func _input(event):
-	if not is_open:
+	if not is_open or watching:
 		return
 	if hud.launcher_menu != null and hud.launcher_menu.open_id != -1:
 		return # the settings menu is on top and takes the keys and clicks

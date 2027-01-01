@@ -139,7 +139,7 @@ func _chatting():
 
 # the show manager is open (it has its own button for this menu)
 func _managing():
-	return hud.show_manager != null and hud.show_manager.is_open
+	return hud.show_manager != null and hud.show_manager.is_open and not hud.show_manager.watching
 
 
 func _typing_in_menu():

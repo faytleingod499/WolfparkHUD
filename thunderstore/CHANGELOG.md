@@ -1,3 +1,9 @@
+## 1.41.0
+- Show Manager: a show can be started at any moment, as if it had been going that long. Click the times on the timeline (or an empty place) to put the green mark there and press "Play from". "Play from selected" starts one second before the selected launcher's part. Starting again takes the place of the show that is going. Needs the newest server plugin.
+- "Only for me" plays it on your screen only, so you can test while others are around. "Stop" ends the show.
+- While it plays, the window folds down to the timeline and you can walk and look around. "Back to editing" opens it again.
+- The chat command !fireworks takes a time too: !fireworks 1:30.
+
 ## 1.40.0
 - Show Manager: three new buttons for the whole open layout (they need the newest server plugin). "Put away" takes its launchers off the map while the layout keeps them, "Bring back" puts them where they were, and "Remove all" removes them for good, after asking once more.
 - Launchers that are put away don't fire and don't count toward the 100 on the map. The Layout list shows how many launchers each layout has out and put away.

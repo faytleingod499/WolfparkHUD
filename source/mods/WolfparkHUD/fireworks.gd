@@ -168,7 +168,9 @@ static func mix_seed(a, b, c, d):
 
 # --- the show lines ---
 
-# wpk:<seed>:<entries>[:<tenths of a second the show has been going>]. The last part is how the server catches up a
+# wpk:<seed>:<entries>[:<tenths of a second the show has been going>[:1]]. With the :1 it takes the place of every show that is
+# going (!fireworks <time>, to look at one part of a show).
+# The last part is how the server catches up a
 # player who joins (or rejoins after a crash) in the middle of a show: rockets that already flew are skipped and the
 # rest fire on time with everybody else's. A launcher we don't know yet (the map list is still arriving) waits.
 func take_show(body):
@@ -183,6 +185,11 @@ func take_show(body):
 		return
 	if muted or map == null:
 		return
+	if parts.size() > 4 and parts[4] == "1":
+		stop_all()
+		pending_entries = []
+		running = []
+		show_from = null
 	var elapsed = 0.0
 	if parts.size() > 3 and parts[3].is_valid_integer():
 		elapsed = max(0, int(parts[3])) / 10.0
